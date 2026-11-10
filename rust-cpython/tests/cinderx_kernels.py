@@ -8,6 +8,11 @@ Usage:
         [--runs N] [--set all|training|heldout] [--variant NAME=FLAG ...]
         [--kernel NAME ...] [--expect FILE] [--json FILE] [--timeout SECONDS]
 
+    python3 rust-cpython/tests/cinderx_kernels.py --python PATH --steady
+        [--runs N] [--steady-passes N] [--set all|training|heldout]
+        [--variant NAME=FLAG ...] [--kernel NAME ...]
+        [--expect FILE] [--json FILE] [--timeout SECONDS]
+
 Each kernel runs in a fresh subprocess of the given interpreter.  The JIT-off
 child receives ``-X cinderx-jit-disable``; the compile-all child receives
 ``-X cinderx-jit-all -X cinderx-jit-background-compile=0`` so every function it
@@ -23,6 +28,20 @@ exclusive host lease.  It records the kernel's timed-region CPU from
 count and code bytes.  ``--variant NAME=cinderx-jit-flag=value`` adds a
 compile-all mode with one extra ``-X`` switch for ablation measurements.
 ``--expect`` is a JSON object mapping kernel names to harness-recorded digests.
+
+The steady run keeps to CinderX's profile-guided path instead of compiling
+before any profile exists.  Its JIT child enables auto mode (compile after 1000
+calls or 100,000 interpreted bytecodes) with ``-X
+cinderx-jit-recompile-threshold=2``, so hot functions compile only after the
+interpreter has specialized their bytecode and the JIT's inline-cache profile
+can drive a recompile.  ``jit_kernels._load`` is memoized in the child so every
+warmup and timed pass executes the same code objects; without that the harness
+re-execs the benchmark each pass and nothing ever reaches steady state.  The
+child warms up until the compiled-function count, summed code size, and
+compilation time stop changing, then times ``--steady-passes`` further kernel
+passes (at least 10).  Warmup CPU is recorded separately; timed kernel CPU
+excludes it.  ``--variant`` adds a steady mode with one extra ``-X`` switch and
+ratios are taken against steady.
 """
 
 from __future__ import annotations
@@ -53,6 +72,23 @@ TIMED_FLAGS: dict[str, tuple[str, ...]] = {
     "off": MODE_FLAGS["off"],
     "auto": ("-X", "cinderx-jit-background-compile=0"),
     "all": MODE_FLAGS["on"],
+}
+
+STEADY_MODE = "steady"
+STEADY_MODES: tuple[str, ...] = ("off", STEADY_MODE)
+STEADY_RECOMPILE_THRESHOLD = 2
+STEADY_MIN_PASSES = 10
+STEADY_DEFAULT_PASSES = 10
+STEADY_MIN_WARMUP = 3
+STEADY_STABLE_PASSES = 2
+STEADY_MAX_WARMUP = 20
+STEADY_FLAGS: dict[str, tuple[str, ...]] = {
+    "off": MODE_FLAGS["off"],
+    STEADY_MODE: (
+        "-X", "cinderx-jit-auto",
+        "-X", "cinderx-jit-background-compile=0",
+        "-X", f"cinderx-jit-recompile-threshold={STEADY_RECOMPILE_THRESHOLD}",
+    ),
 }
 
 CHILD = """\
@@ -104,6 +140,111 @@ print(json.dumps({
 }, sort_keys=True), flush=True)
 """
 
+STEADY_CHILD = """\
+import json
+import platform
+import resource
+import sys
+
+import cinderx
+import cinderx.jit
+
+name = sys.argv[1]
+mode = sys.argv[2]
+passes = int(sys.argv[3])
+min_warmup = int(sys.argv[4])
+stable_passes = int(sys.argv[5])
+max_warmup = int(sys.argv[6])
+
+from benchmarks.workloads import jit_kernels
+
+original_load = jit_kernels._load
+modules = {}
+
+
+def cached_load(module):
+    if module not in modules:
+        modules[module] = original_load(module)
+    return modules[module]
+
+
+jit_kernels._load = cached_load
+
+enabled = cinderx.jit.is_enabled()
+
+
+def compiled_state():
+    if not enabled:
+        return (0, 0, 0)
+    cinderx.jit.wait_for_background_compiles()
+    functions = cinderx.jit.get_compiled_functions()
+    return (
+        len(functions),
+        sum(cinderx.jit.get_compiled_size(func) for func in functions),
+        int(cinderx.jit.get_compilation_time()),
+    )
+
+
+warmup_cpu = 0.0
+warmup_passes = 0
+first_digest = None
+operation_count = None
+stable = 0
+previous = None
+while warmup_passes < max_warmup:
+    result = jit_kernels.run(name)
+    warmup_cpu += result["cpu_user_seconds"] + result["cpu_system_seconds"]
+    warmup_passes += 1
+    if first_digest is None:
+        first_digest = result["digest"]
+        operation_count = result["operation_count"]
+    current = compiled_state()
+    stable = stable + 1 if current == previous else 1
+    previous = current
+    if warmup_passes >= min_warmup and stable >= stable_passes:
+        break
+
+timed_user = 0.0
+timed_system = 0.0
+timed_wall = 0.0
+timed_digest = None
+for _ in range(passes):
+    result = jit_kernels.run(name)
+    timed_user += result["cpu_user_seconds"]
+    timed_system += result["cpu_system_seconds"]
+    timed_wall += result["elapsed_seconds"]
+    timed_digest = result["digest"]
+
+functions = cinderx.jit.get_compiled_functions() if enabled else []
+compiled_bytes = sum(cinderx.jit.get_compiled_size(func) for func in functions)
+compilation_milliseconds = cinderx.jit.get_compilation_time() if enabled else 0
+usage = resource.getrusage(resource.RUSAGE_SELF)
+print(json.dumps({
+    "name": name,
+    "mode": mode,
+    "digest": first_digest,
+    "timed_digest": timed_digest,
+    "operation_count": operation_count,
+    "cpu_user_seconds": timed_user,
+    "cpu_system_seconds": timed_system,
+    "kernel_cpu_seconds": timed_user + timed_system,
+    "wall_seconds": timed_wall,
+    "warmup_cpu_seconds": warmup_cpu,
+    "warmup_passes": warmup_passes,
+    "timed_passes": passes,
+    "ru_maxrss": int(usage.ru_maxrss),
+    "peak_rss_bytes": int(usage.ru_maxrss),
+    "compiled_functions": len(functions),
+    "compiled_code_bytes": int(compiled_bytes),
+    "compilation_milliseconds": int(compilation_milliseconds),
+    "jit_enabled": enabled,
+    "jit_enabled_after": cinderx.jit.is_enabled(),
+    "compile_after_n_calls": cinderx.jit.get_compile_after_n_calls(),
+    "background_compile": cinderx.jit.get_background_compile(),
+    "python": platform.python_version(),
+}, sort_keys=True), flush=True)
+"""
+
 
 class KernelError(RuntimeError):
     """A kernel subprocess did not produce a usable result."""
@@ -140,8 +281,9 @@ def kernel_environment() -> dict[str, str]:
 
 
 def run_kernel(python: Path, name: str, label: str, flags: tuple[str, ...],
-               timeout: int) -> dict[str, object]:
-    command = [str(python), *flags, "-c", CHILD, name, label]
+               timeout: int, script: str = CHILD,
+               arguments: tuple[str, ...] = ()) -> dict[str, object]:
+    command = [str(python), *flags, "-c", script, name, label, *arguments]
     try:
         process = subprocess.run(
             command,
@@ -206,6 +348,144 @@ def timed_measurement(result: dict[str, object]) -> dict[str, object]:
         "compile_after_n_calls": result["compile_after_n_calls"],
         "background_compile": result["background_compile"],
     }
+
+
+def steady_measurement(result: dict[str, object]) -> dict[str, object]:
+    return {
+        "kernel_cpu_seconds": float(result["kernel_cpu_seconds"]),
+        "cpu_user_seconds": float(result["cpu_user_seconds"]),
+        "cpu_system_seconds": float(result["cpu_system_seconds"]),
+        "wall_seconds": float(result["wall_seconds"]),
+        "warmup_cpu_seconds": float(result["warmup_cpu_seconds"]),
+        "warmup_passes": int(result["warmup_passes"]),
+        "timed_passes": int(result["timed_passes"]),
+        "timed_digest": result["timed_digest"],
+        "ru_maxrss": int(result["ru_maxrss"]),
+        "peak_rss_bytes": int(result["peak_rss_bytes"]),
+        "compiled_functions": int(result["compiled_functions"]),
+        "compiled_code_bytes": int(result["compiled_code_bytes"]),
+        "compilation_milliseconds": int(result["compilation_milliseconds"]),
+        "operation_count": result["operation_count"],
+        "digest": result["digest"],
+        "jit_enabled": result["jit_enabled"],
+        "compile_after_n_calls": result["compile_after_n_calls"],
+        "background_compile": result["background_compile"],
+    }
+
+
+def steady_run(python: Path, kernels: list[str], sets: dict[str, str], runs: int,
+               modes: list[str], flags: dict[str, tuple[str, ...]], timeout: int,
+               expectations: dict[str, str], passes: int, min_warmup: int,
+               stable_passes: int) -> dict[str, dict[str, object]]:
+    arguments = (str(passes), str(min_warmup), str(stable_passes),
+                 str(STEADY_MAX_WARMUP))
+    rows: dict[str, dict[str, object]] = {}
+    for kernel_index, name in enumerate(kernels):
+        records: list[dict[str, object]] = []
+        first_digests: dict[str, str] = {}
+        for run_index in range(runs):
+            offset = (run_index + kernel_index) % len(modes)
+            order = modes[offset:] + modes[:offset]
+            measurements: dict[str, object] = {}
+            for label in order:
+                print(f"{name}: steady run {run_index + 1}/{runs} [{label}]",
+                      file=sys.stderr, flush=True)
+                attempts: list[dict[str, object]] = []
+                result = None
+                for attempt in range(1, MAX_KERNEL_ATTEMPTS + 1):
+                    try:
+                        result = run_kernel(python, name, label, flags[label],
+                                            timeout, script=STEADY_CHILD,
+                                            arguments=arguments)
+                        break
+                    except KernelError as error:
+                        attempts.append({"attempt": attempt, "error": str(error)})
+                        if attempt == MAX_KERNEL_ATTEMPTS:
+                            raise
+                        print(f"{name} [{label}] steady attempt {attempt} failed: "
+                              f"{error}; retrying", file=sys.stderr, flush=True)
+                assert result is not None
+                if result.get("jit_enabled") is not expected_jit_enabled(label):
+                    raise KernelError(
+                        f"{name} [{label}] reported jit_enabled={result.get('jit_enabled')}")
+                if result.get("jit_enabled_after") is not expected_jit_enabled(label):
+                    raise KernelError(
+                        f"{name} [{label}] ended with "
+                        f"jit_enabled={result.get('jit_enabled_after')}")
+                digest = str(result["digest"])
+                first_digests.setdefault(label, digest)
+                if first_digests[label] != digest:
+                    raise KernelError(
+                        f"{name} [{label}] first-pass digest changed across runs")
+                measurements[label] = steady_measurement(result)
+                if attempts:
+                    measurements[label]["failed_attempts"] = attempts
+            records.append({"run": run_index, "order": order,
+                            "measurements": measurements})
+        unique_digests = set(first_digests.values())
+        if len(unique_digests) != 1:
+            raise KernelError(f"{name} first-pass digests differ across modes: "
+                              f"{first_digests}")
+        digest = unique_digests.pop()
+        expected = expectations.get(name)
+        if expected is not None and digest != expected:
+            raise KernelError(f"{name} digest differs from harness: {digest} != {expected}")
+
+        ratio_vs_off: dict[str, list[float]] = {}
+        for label in modes:
+            if label == "off":
+                continue
+            ratio_vs_off[label] = [
+                record["measurements"][label]["kernel_cpu_seconds"]
+                / record["measurements"]["off"]["kernel_cpu_seconds"]
+                for record in records
+            ]
+        ratio_vs_steady: dict[str, list[float]] = {}
+        for label in modes:
+            if label in ("off", STEADY_MODE):
+                continue
+            ratio_vs_steady[label] = [
+                record["measurements"][label]["kernel_cpu_seconds"]
+                / record["measurements"][STEADY_MODE]["kernel_cpu_seconds"]
+                for record in records
+            ]
+        rows[name] = {
+            "set": sets[name],
+            "runs": records,
+            "digest": digest,
+            "expected_digest": expected,
+            "digest_match": expected is None or digest == expected,
+            "ratios_vs_off": ratio_vs_off,
+            "median_ratio_vs_off": {
+                label: median_or_none(values) for label, values in ratio_vs_off.items()
+            },
+            "ratios_vs_steady": ratio_vs_steady,
+            "median_ratio_vs_steady": {
+                label: median_or_none(values) for label, values in ratio_vs_steady.items()
+            },
+            "median_warmup_cpu_seconds": {
+                label: median_or_none([
+                    record["measurements"][label]["warmup_cpu_seconds"]
+                    for record in records
+                ])
+                for label in modes
+            },
+            "warmup_passes": {
+                label: sorted({
+                    record["measurements"][label]["warmup_passes"]
+                    for record in records
+                })
+                for label in modes
+            },
+            "timed_digests": {
+                label: sorted({
+                    str(record["measurements"][label]["timed_digest"])
+                    for record in records
+                })
+                for label in modes
+            },
+        }
+    return rows
 
 
 def gate_ready(post: bool) -> dict[str, object]:
@@ -334,8 +614,9 @@ def timed_run(python: Path, kernels: list[str], sets: dict[str, str], runs: int,
 
 
 def timed_geomeans(rows: dict[str, dict[str, object]], modes: list[str],
-                   variants: list[str]) -> dict[str, object]:
-    result: dict[str, object] = {"vs_off": {}, "vs_all": {}}
+                   variants: list[str], baseline: str = "all") -> dict[str, object]:
+    baseline_key = f"median_ratio_vs_{baseline}"
+    result: dict[str, object] = {"vs_off": {}, f"vs_{baseline}": {}}
     for set_name in ("training", "heldout"):
         names = [name for name, row in rows.items() if row["set"] == set_name]
         if not names:
@@ -348,11 +629,11 @@ def timed_geomeans(rows: dict[str, dict[str, object]], modes: list[str],
             vs_off[label] = geometric_or_none(values)
         result["vs_off"][set_name] = vs_off
         if variants:
-            vs_all = {}
+            vs_baseline = {}
             for label in variants:
-                values = [rows[name]["median_ratio_vs_all"][label] for name in names]
-                vs_all[label] = geometric_or_none(values)
-            result["vs_all"][set_name] = vs_all
+                values = [rows[name][baseline_key][label] for name in names]
+                vs_baseline[label] = geometric_or_none(values)
+            result[f"vs_{baseline}"][set_name] = vs_baseline
     return result
 
 
@@ -518,6 +799,108 @@ def timed_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
     return 1 if failures else 0
 
 
+def steady_main(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    python = args.python.resolve()
+    if not python.is_file():
+        parser.error(f"interpreter does not exist: {python}")
+    if args.runs < 1:
+        parser.error("--runs must be positive")
+    if args.steady_passes < STEADY_MIN_PASSES:
+        parser.error(f"--steady-passes must be at least {STEADY_MIN_PASSES}")
+    if args.steady_min_warmup < 1 or args.steady_stable_passes < 1:
+        parser.error("--steady-min-warmup and --steady-stable-passes must be positive")
+
+    sets = kernel_sets()
+    selected = args.kernels or list(sets)
+    unknown = sorted(set(selected) - set(sets))
+    if unknown:
+        parser.error("unknown kernels: " + ", ".join(unknown))
+    if args.set != "all":
+        selected = [name for name in selected if sets[name] == args.set]
+    if not selected:
+        parser.error("no kernels selected")
+    expectations = load_expectations(args.expect) if args.expect else {}
+
+    variants: list[str] = []
+    flags: dict[str, tuple[str, ...]] = dict(STEADY_FLAGS)
+    for spec in args.variant:
+        name, separator, flag = spec.partition("=")
+        if not separator or not name or not flag:
+            parser.error(f"--variant needs NAME=FLAG, got {spec!r}")
+        if name in flags:
+            parser.error(f"--variant name {name!r} is reserved")
+        variants.append(name)
+        flags[name] = (*STEADY_FLAGS[STEADY_MODE], "-X", flag)
+    modes = list(STEADY_MODES) + variants
+
+    summary: dict[str, object] = {
+        "mode": STEADY_MODE,
+        "python": str(python),
+        "runs": args.runs,
+        "steady_passes": args.steady_passes,
+        "steady_min_warmup": args.steady_min_warmup,
+        "steady_stable_passes": args.steady_stable_passes,
+        "steady_recompile_threshold": STEADY_RECOMPILE_THRESHOLD,
+        "kernels_selected": selected,
+        "modes": {label: list(value) for label, value in flags.items()},
+        "variants": variants,
+        "geomean": {},
+        "kernels": {},
+        "failures": [],
+    }
+    failures: list[str] = summary["failures"]
+
+    before = gate_ready(post=False)
+    summary["gate_ready_before"] = before
+    if before["exit"] != 0:
+        failures.append("perf gate deferred: host busy before the steady run")
+        write_summary(summary, args.json_output)
+        return 1
+
+    lease = load_host_lease()
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            with lease("measure", f"cinderx steady kernels {args.runs} runs"):
+                rows = steady_run(python, selected, sets, args.runs, modes, flags,
+                                  args.timeout, expectations, args.steady_passes,
+                                  args.steady_min_warmup,
+                                  args.steady_stable_passes)
+    except KernelError as error:
+        failures.append(str(error))
+        rows = {}
+    after = gate_ready(post=True)
+    summary["gate_ready_after"] = after
+    if after["exit"] != 0:
+        failures.append("perf gate deferred: host busy after the steady run")
+
+    if rows:
+        summary["kernels"] = rows
+        summary["failed_attempts"] = sum(
+            len(measurement.get("failed_attempts", []))
+            for row in rows.values()
+            for record in row["runs"]
+            for measurement in record["measurements"].values()
+        )
+        summary["warmup_capped"] = [
+            {"kernel": name, "mode": label}
+            for name, row in rows.items()
+            for label, counts in row["warmup_passes"].items()
+            if counts and max(counts) >= STEADY_MAX_WARMUP
+        ]
+        summary["timed_digest_variation"] = [
+            {"kernel": name, "mode": label, "digests": digests}
+            for name, row in rows.items()
+            for label, digests in row["timed_digests"].items()
+            if len(digests) > 1
+        ]
+        summary["geomean"] = timed_geomeans(rows, modes, variants,
+                                            baseline=STEADY_MODE)
+    write_summary(summary, args.json_output)
+    for failure in failures:
+        print(f"error: {failure}", file=sys.stderr)
+    return 1 if failures else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--python", required=True, type=Path,
@@ -532,18 +915,31 @@ def main(argv: list[str] | None = None) -> int:
                         help="per-subprocess timeout in seconds")
     parser.add_argument("--timed", action="store_true",
                         help="run the interleaved off/auto/all measurement")
+    parser.add_argument("--steady", action="store_true",
+                        help="run the interleaved profile-guided steady measurement")
     parser.add_argument("--runs", type=int, default=5,
                         help="timed runs per kernel, interleaved across modes")
+    parser.add_argument("--steady-passes", type=int, default=STEADY_DEFAULT_PASSES,
+                        help="timed kernel passes after warmup (at least 10)")
+    parser.add_argument("--steady-min-warmup", type=int, default=STEADY_MIN_WARMUP,
+                        help="minimum warmup kernel passes before steady timing")
+    parser.add_argument("--steady-stable-passes", type=int,
+                        default=STEADY_STABLE_PASSES,
+                        help="consecutive warmup passes with unchanged JIT state")
     parser.add_argument("--set", choices=("all", "training", "heldout"), default="all",
-                        help="kernel set for a timed run")
+                        help="kernel set for a timed or steady run")
     parser.add_argument("--variant", action="append", default=[], metavar="NAME=FLAG",
-                        help="extra compile-all mode with one -X switch, for ablation")
+                        help="extra mode with one -X switch, for ablation")
     args = parser.parse_args(argv)
 
+    if args.steady and args.timed:
+        parser.error("--steady and --timed are mutually exclusive")
+    if args.steady:
+        return steady_main(args, parser)
     if args.timed:
         return timed_main(args, parser)
     if args.variant or args.set != "all":
-        parser.error("--variant and --set require --timed")
+        parser.error("--variant and --set require --timed or --steady")
     return digest_main(args, parser)
 
 
