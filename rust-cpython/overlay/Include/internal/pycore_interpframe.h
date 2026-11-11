@@ -15,6 +15,10 @@
 extern "C" {
 #endif
 
+/* Marks a call's frame uops whose callee frame is built without being
+ * linked into the thread state until an exit materializes it. */
+#define _Py_INLINE_FRAME_MARKER ((uint64_t)0x494e4c494e45ULL)
+
 #define _PyInterpreterFrame_LASTI(IF) \
     ((int)((IF)->instr_ptr - _PyFrame_GetBytecode((IF))))
 

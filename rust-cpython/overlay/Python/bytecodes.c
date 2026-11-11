@@ -4840,6 +4840,81 @@ dummy_func(
             LLTRACE_RESUME_FRAME();
         }
 
+        tier2 op(_INLINE_INIT_CALL_PY_EXACT_ARGS, (callable, self_or_null, args[oparg] -- new_frame)) {
+            int has_self = !PyStackRef_IsNull(self_or_null);
+            PyFunctionObject *func = (PyFunctionObject *)PyStackRef_AsPyObjectBorrow(callable);
+            PyCodeObject *code = (PyCodeObject *)func->func_code;
+            DEOPT_IF((code->co_flags &
+                (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0);
+            uintptr_t iversion = FT_ATOMIC_LOAD_UINTPTR_ACQUIRE(code->_co_instrumentation_version);
+            uintptr_t eval_breaker = _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker);
+            DEOPT_IF(eval_breaker != iversion);
+            DEOPT_IF(!_PyThreadState_HasStackSpace(tstate, code->co_framesize));
+            STAT_INC(CALL, hit);
+            _PyInterpreterFrame *pushed_frame = (_PyInterpreterFrame *)tstate->datastack_top;
+            _PyFrame_Initialize(tstate, pushed_frame, callable, NULL, code,
+                                oparg + has_self, frame);
+            _PyStackRef *first_non_self_local = pushed_frame->localsplus + has_self;
+            pushed_frame->localsplus[0] = self_or_null;
+            for (int i = 0; i < oparg; i++) {
+                first_non_self_local[i] = args[i];
+            }
+            INPUTS_DEAD();
+            new_frame = PyStackRef_Wrap(pushed_frame);
+        }
+
+        tier2 op(_INLINE_PUSH_FRAME, (new_frame -- )) {
+            _PyInterpreterFrame *temp = PyStackRef_Unwrap(new_frame);
+            DEAD(new_frame);
+            assert(tstate->current_frame == frame);
+            SAVE_STACK();
+            assert(temp->previous == frame);
+            CALL_STAT_INC(inlined_py_calls);
+            frame = temp;
+            RELOAD_STACK();
+            LOAD_IP(0);
+            DTRACE_FUNCTION_ENTRY();
+            LLTRACE_RESUME_FRAME();
+        }
+
+        tier2 op(_INLINE_MATERIALIZE_FRAME, (--)) {
+            assert(tstate->current_frame == frame->previous);
+            assert(tstate->datastack_top == (PyObject **)frame);
+            PyCodeObject *code = _PyFrame_GetCode(frame);
+            tstate->datastack_top = (PyObject **)frame + code->co_framesize;
+            tstate->current_frame = frame;
+            tstate->py_recursion_remaining--;
+        }
+
+        tier2 op(_INLINE_RETURN_VALUE, (retval -- res)) {
+            assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+            _PyStackRef temp = retval;
+            DEAD(retval);
+            SAVE_STACK();
+            assert(STACK_LEVEL() == 0);
+            DTRACE_FUNCTION_RETURN();
+            _PyInterpreterFrame *dying = frame;
+            frame = dying->previous;
+            assert(tstate->current_frame == frame);
+            assert(tstate->datastack_top == (PyObject **)dying);
+            PyCodeObject *code = _PyFrame_GetCode(dying);
+            tstate->datastack_top = (PyObject **)dying + code->co_framesize;
+            if (!_PyEval_FrameClearAndPopThreadFast(tstate, dying)) {
+                _PyEval_FrameClearAndPop(tstate, dying);
+            }
+            RELOAD_STACK();
+            LOAD_IP(frame->return_offset);
+            res = temp;
+            LLTRACE_RESUME_FRAME();
+        }
+
+        tier2 op(_INLINE_CHECK_STACK_SPACE_OPERAND, (framesize/2 --)) {
+            (void)framesize;
+        }
+
+        tier2 op(_INLINE_TIER2_RESUME_CHECK, (--)) {
+        }
+
         macro(CALL_BOUND_METHOD_EXACT_ARGS) =
             _RECORD_BOUND_METHOD +
             unused/1 + // Skip over the counter

@@ -390,6 +390,19 @@ uop_len(PyObject *op)
     return self->code_size;
 }
 
+static const char *
+inline_frame_dump_name(int base_opcode)
+{
+    switch (base_opcode) {
+        case _INLINE_INIT_CALL_PY_EXACT_ARGS: return "_INIT_CALL_PY_EXACT_ARGS";
+        case _INLINE_PUSH_FRAME: return "_PUSH_FRAME";
+        case _INLINE_RETURN_VALUE: return "_RETURN_VALUE";
+        case _INLINE_CHECK_STACK_SPACE_OPERAND: return "_CHECK_STACK_SPACE_OPERAND";
+        case _INLINE_TIER2_RESUME_CHECK: return "_TIER2_RESUME_CHECK";
+        default: return NULL;
+    }
+}
+
 static PyObject *
 uop_item(PyObject *op, Py_ssize_t index)
 {
@@ -401,7 +414,13 @@ uop_item(PyObject *op, Py_ssize_t index)
     }
     int opcode = self->trace[index].opcode;
     int base_opcode = _PyUop_Uncached[opcode];
-    const char *name = _PyUOpName(base_opcode);
+    if (base_opcode == 0) {
+        base_opcode = opcode;
+    }
+    const char *name = inline_frame_dump_name(base_opcode);
+    if (name == NULL) {
+        name = _PyUOpName(base_opcode);
+    }
     if (name == NULL) {
         name = "<nil>";
     }
@@ -1350,10 +1369,16 @@ make_stack_fixup(_PyUOpInstruction *inst, int opcode, uint32_t unboxed)
     inst->operand0 = unboxed;
 }
 
+static void
+make_materialize(_PyUOpInstruction *inst)
+{
+    make_exit(inst, _INLINE_MATERIALIZE_FRAME_r00, 0, false);
+}
+
 static int
 make_boxing_exit(_PyUOpInstruction *buffer, int next_spare, int exit_depth,
                  uint16_t base_exit_op, int32_t jump_target, bool is_control_flow,
-                 uint32_t floats, uint32_t ints)
+                 uint32_t floats, uint32_t ints, bool inline_active)
 {
     if (exit_depth != 0) {
         make_exit(&buffer[next_spare], _PyUop_SpillsAndReloads[exit_depth][0], 0, false);
@@ -1364,6 +1389,10 @@ make_boxing_exit(_PyUOpInstruction *buffer, int next_spare, int exit_depth,
     box->operand0 = floats;
     box->operand1 = ints;
     next_spare++;
+    if (inline_active) {
+        make_materialize(&buffer[next_spare]);
+        next_spare++;
+    }
     make_exit(&buffer[next_spare], _PyUop_Caching[base_exit_op].entries[0].opcode,
               jump_target, is_control_flow);
     next_spare++;
@@ -1386,6 +1415,9 @@ prepare_for_execution(_PyUOpInstruction *buffer, int length, _PyUnboxedSlots *un
     int32_t current_error_target = -1;
     int32_t current_popped = -1;
     int32_t current_exit_op = -1;
+    bool current_jump_inline = false;
+    bool current_error_inline = false;
+    bool inline_active = false;
     /* Leaving in NOPs slows down the interpreter and messes up the stats */
     _PyUOpInstruction *copy_to = &buffer[0];
     for (int i = 0; i < length; i++) {
@@ -1406,12 +1438,13 @@ prepare_for_execution(_PyUOpInstruction *buffer, int length, _PyUnboxedSlots *un
         return -1;
     }
     for (int i = 0; i < length; i++) {
-        if (unboxed != NULL && next_spare + 6 > UOP_MAX_TRACE_LENGTH) {
+        if (unboxed != NULL && next_spare + 8 > UOP_MAX_TRACE_LENGTH) {
             return -1;
         }
         _PyUOpInstruction *inst = &buffer[i];
         int base_opcode = _PyUop_Uncached[inst->opcode];
         assert(inst->opcode != _NOP);
+        bool in_inline = inline_active;
         int32_t target = (int32_t)uop_get_target(inst);
         uint16_t exit_flags = _PyUop_Flags[base_opcode] & (HAS_EXIT_FLAG | HAS_DEOPT_FLAG | HAS_PERIODIC_FLAG);
         if (exit_flags) {
@@ -1435,15 +1468,23 @@ prepare_for_execution(_PyUOpInstruction *buffer, int length, _PyUnboxedSlots *un
             if ((exit_floats | exit_ints) != 0) {
                 current_jump = next_spare;
                 next_spare = make_boxing_exit(buffer, next_spare, exit_depth, base_exit_op,
-                                              jump_target, is_control_flow, exit_floats, exit_ints);
+                                              jump_target, is_control_flow, exit_floats, exit_ints,
+                                              in_inline);
                 current_jump_target = -1;
                 current_exit_op = -1;
+                current_jump_inline = in_inline;
             }
-            else if (jump_target != current_jump_target || current_exit_op != exit_op) {
+            else if (jump_target != current_jump_target || current_exit_op != exit_op ||
+                     current_jump_inline != in_inline) {
+                current_jump = next_spare;
+                if (in_inline) {
+                    make_materialize(&buffer[next_spare]);
+                    next_spare++;
+                }
                 make_exit(&buffer[next_spare], exit_op, jump_target, is_control_flow);
                 current_exit_op = exit_op;
                 current_jump_target = jump_target;
-                current_jump = next_spare;
+                current_jump_inline = in_inline;
                 next_spare++;
             }
             buffer[i].jump_target = current_jump;
@@ -1457,16 +1498,26 @@ prepare_for_execution(_PyUOpInstruction *buffer, int length, _PyUnboxedSlots *un
                 current_error = next_spare;
                 make_stack_fixup(&buffer[next_spare], _CLEAR_UNBOXED_SLOTS_r00, error_unboxed);
                 next_spare++;
+                if (in_inline) {
+                    make_materialize(&buffer[next_spare]);
+                    next_spare++;
+                }
                 make_exit(&buffer[next_spare], _ERROR_POP_N_r00, 0, false);
                 buffer[next_spare].operand0 = target;
                 next_spare++;
                 current_error_target = -1;
                 current_popped = -1;
             }
-            else if (target != current_error_target || popped != current_popped) {
+            else if (target != current_error_target || popped != current_popped ||
+                     current_error_inline != in_inline) {
                 current_popped = popped;
                 current_error = next_spare;
                 current_error_target = target;
+                current_error_inline = in_inline;
+                if (in_inline) {
+                    make_materialize(&buffer[next_spare]);
+                    next_spare++;
+                }
                 make_exit(&buffer[next_spare], _ERROR_POP_N_r00, 0, false);
                 buffer[next_spare].operand0 = target;
                 next_spare++;
@@ -1481,6 +1532,12 @@ prepare_for_execution(_PyUOpInstruction *buffer, int length, _PyUnboxedSlots *un
             assert(_PyUop_Uncached[buffer[0].opcode] == _START_EXECUTOR);
             buffer[i].format = UOP_FORMAT_JUMP;
             buffer[i].jump_target = 1;
+        }
+        if (base_opcode == _INLINE_PUSH_FRAME) {
+            inline_active = true;
+        }
+        else if (base_opcode == _INLINE_RETURN_VALUE) {
+            inline_active = false;
         }
     }
     return next_spare;
@@ -1567,7 +1624,8 @@ sanity_check(_PyExecutorObject *executor)
             base_opcode == _DYNAMIC_EXIT ||
             base_opcode == _SPILL_OR_RELOAD ||
             base_opcode == _BOX_UNBOXED_SLOTS ||
-            base_opcode == _CLEAR_UNBOXED_SLOTS);
+            base_opcode == _CLEAR_UNBOXED_SLOTS ||
+            base_opcode == _INLINE_MATERIALIZE_FRAME);
     }
 }
 
@@ -1749,6 +1807,43 @@ typedef struct {
     uint32_t error_unboxed;
 } _PyJitOptStep;
 
+typedef struct {
+    uint8_t role;
+    uint8_t hazards;
+} _PyJitInlineUop;
+
+static_assert(sizeof(_PyJitInlineUop) == 2, "_PyJitInlineUop matches _jit_opt_rs::JitInlineUop");
+
+enum {
+    JIT_INLINE_ROLE_OTHER = 0,
+    JIT_INLINE_ROLE_INIT_CALL = 1,
+    JIT_INLINE_ROLE_SAVE_RETURN_OFFSET = 2,
+    JIT_INLINE_ROLE_PUSH_FRAME = 3,
+    JIT_INLINE_ROLE_RETURN_VALUE = 4,
+    JIT_INLINE_ROLE_CHECK_STACK_SPACE = 5,
+    JIT_INLINE_ROLE_TIER2_RESUME_CHECK = 6,
+    JIT_INLINE_ROLE_CHECK_RECURSION = 7,
+    JIT_INLINE_ROLE_TERMINATOR = 8,
+    JIT_INLINE_ROLE_NOP = 9,
+    JIT_INLINE_ROLE_ENTRY_GUARD = 10,
+};
+
+enum {
+    JIT_INLINE_HAZARD_ESCAPES = 1,
+    JIT_INLINE_HAZARD_ERROR = 2,
+    JIT_INLINE_HAZARD_PERIODIC = 4,
+    JIT_INLINE_HAZARD_EVAL_BREAK = 8,
+};
+
+enum {
+    JIT_INLINE_KEEP = 0,
+    JIT_INLINE_INIT_CALL = 1,
+    JIT_INLINE_PUSH_FRAME = 2,
+    JIT_INLINE_RETURN_VALUE = 3,
+    JIT_INLINE_MARK_STACK_CHECK = 4,
+    JIT_INLINE_MARK_RESUME_CHECK = 5,
+};
+
 static_assert(sizeof(_PyJitOptUop) == 8, "_PyJitOptUop matches _jit_opt_rs::JitOptUop");
 static_assert(offsetof(_PyJitOptUop, kind) == 0, "_PyJitOptUop matches _jit_opt_rs::JitOptUop");
 static_assert(offsetof(_PyJitOptUop, detail) == 1, "_PyJitOptUop matches _jit_opt_rs::JitOptUop");
@@ -1799,6 +1894,9 @@ enum {
 extern Py_ssize_t _PyJitOpt_PlanUnboxing(
     const _PyJitOptUop *uops, size_t length, const _PyJitOptUop *synthetic,
     _PyJitOptStep *steps, size_t capacity);
+
+extern Py_ssize_t _PyJitOpt_PlanInlining(
+    const _PyJitInlineUop *uops, size_t length, uint8_t *actions, size_t capacity);
 
 static const uint16_t unboxed_action_uops[JIT_OPT_SYNTHETIC_ACTIONS] = {
     _UNBOX_FLOAT_TOS,
@@ -1890,7 +1988,10 @@ describe_uop(int opcode)
     if ((flags & (HAS_ESCAPES_FLAG | HAS_SYNC_SP_FLAG | HAS_PERIODIC_FLAG | HAS_EVAL_BREAK_FLAG)) ||
         ((flags & HAS_ERROR_FLAG) && !known_error_stack) ||
         opcode == _START_EXECUTOR || opcode == _JUMP_TO_TOP || opcode == _EXIT_TRACE ||
-        opcode == _DEOPT || opcode == _DYNAMIC_EXIT) {
+        opcode == _DEOPT || opcode == _DYNAMIC_EXIT ||
+        opcode == _INLINE_INIT_CALL_PY_EXACT_ARGS || opcode == _INLINE_PUSH_FRAME ||
+        opcode == _INLINE_MATERIALIZE_FRAME || opcode == _INLINE_RETURN_VALUE ||
+        opcode == _INLINE_CHECK_STACK_SPACE_OPERAND || opcode == _INLINE_TIER2_RESUME_CHECK) {
         uop.effects |= JIT_OPT_EFFECT_BARRIER;
     }
     if (flags & (HAS_EXIT_FLAG | HAS_DEOPT_FLAG)) {
@@ -1971,6 +2072,119 @@ unbox_values(_PyUOpInstruction *buffer, int length,
     return (int)count;
 }
 
+static _PyJitInlineUop
+describe_inline_uop(int opcode)
+{
+    uint16_t base = _PyUop_Uncached[opcode];
+    if (base == 0) {
+        base = (uint16_t)opcode;
+    }
+    uint32_t flags = _PyUop_Flags[base];
+    _PyJitInlineUop uop = {JIT_INLINE_ROLE_OTHER, 0};
+    if (base >= _INIT_CALL_PY_EXACT_ARGS && base <= _INIT_CALL_PY_EXACT_ARGS_4) {
+        uop.role = JIT_INLINE_ROLE_INIT_CALL;
+    }
+    else if (base == _SAVE_RETURN_OFFSET) {
+        uop.role = JIT_INLINE_ROLE_SAVE_RETURN_OFFSET;
+    }
+    else if (base == _PUSH_FRAME) {
+        uop.role = JIT_INLINE_ROLE_PUSH_FRAME;
+    }
+    else if (base == _RETURN_VALUE) {
+        uop.role = JIT_INLINE_ROLE_RETURN_VALUE;
+    }
+    else if (base == _CHECK_STACK_SPACE_OPERAND) {
+        uop.role = JIT_INLINE_ROLE_CHECK_STACK_SPACE;
+    }
+    else if (base == _TIER2_RESUME_CHECK) {
+        uop.role = JIT_INLINE_ROLE_TIER2_RESUME_CHECK;
+    }
+    else if (base == _CHECK_RECURSION_REMAINING) {
+        uop.role = JIT_INLINE_ROLE_CHECK_RECURSION;
+    }
+    else if (base == _NOP) {
+        uop.role = JIT_INLINE_ROLE_NOP;
+    }
+    else if (base == _GUARD_IP__PUSH_FRAME || base == _GUARD_CODE_VERSION__PUSH_FRAME ||
+             base == _CHECK_VALIDITY) {
+        uop.role = JIT_INLINE_ROLE_ENTRY_GUARD;
+    }
+    else if (base == _EXIT_TRACE || base == _DEOPT || base == _JUMP_TO_TOP ||
+             base == _DYNAMIC_EXIT || base == _HANDLE_PENDING_AND_DEOPT ||
+             base == _ERROR_POP_N || base == _FATAL_ERROR) {
+        uop.role = JIT_INLINE_ROLE_TERMINATOR;
+    }
+    if (flags & HAS_ESCAPES_FLAG) {
+        uop.hazards |= JIT_INLINE_HAZARD_ESCAPES;
+    }
+    if (flags & HAS_ERROR_FLAG) {
+        uop.hazards |= JIT_INLINE_HAZARD_ERROR;
+    }
+    if (flags & HAS_PERIODIC_FLAG) {
+        uop.hazards |= JIT_INLINE_HAZARD_PERIODIC;
+    }
+    if (flags & HAS_EVAL_BREAK_FLAG) {
+        uop.hazards |= JIT_INLINE_HAZARD_EVAL_BREAK;
+    }
+    return uop;
+}
+
+static int
+inline_values(_PyUOpInstruction *buffer, int length)
+{
+    if (length <= 0) {
+        return 0;
+    }
+    _PyJitInlineUop *uops = PyMem_RawMalloc((size_t)length * sizeof(*uops));
+    uint8_t *actions = PyMem_RawMalloc((size_t)length);
+    if (uops == NULL || actions == NULL) {
+        PyMem_RawFree(uops);
+        PyMem_RawFree(actions);
+        return 0;
+    }
+    for (int i = 0; i < length; i++) {
+        uops[i] = describe_inline_uop(buffer[i].opcode);
+        actions[i] = JIT_INLINE_KEEP;
+    }
+    Py_ssize_t sites = _PyJitOpt_PlanInlining(
+        uops, (size_t)length, actions, (size_t)length);
+    if (sites > 0) {
+        for (int i = 0; i < length; i++) {
+            _PyUOpInstruction *inst = &buffer[i];
+            switch (actions[i]) {
+                case JIT_INLINE_INIT_CALL:
+                    inst->opcode = _INLINE_INIT_CALL_PY_EXACT_ARGS;
+                    inst->operand0 = _Py_INLINE_FRAME_MARKER;
+                    inst->operand1 = 0;
+                    break;
+                case JIT_INLINE_PUSH_FRAME:
+                    inst->opcode = _INLINE_PUSH_FRAME;
+                    inst->operand0 = _Py_INLINE_FRAME_MARKER;
+                    inst->operand1 = 0;
+                    break;
+                case JIT_INLINE_RETURN_VALUE:
+                    inst->opcode = _INLINE_RETURN_VALUE;
+                    inst->operand0 = _Py_INLINE_FRAME_MARKER;
+                    inst->operand1 = 0;
+                    break;
+                case JIT_INLINE_MARK_STACK_CHECK:
+                    inst->opcode = _INLINE_CHECK_STACK_SPACE_OPERAND;
+                    inst->operand1 = _Py_INLINE_FRAME_MARKER;
+                    break;
+                case JIT_INLINE_MARK_RESUME_CHECK:
+                    inst->opcode = _INLINE_TIER2_RESUME_CHECK;
+                    inst->operand0 = _Py_INLINE_FRAME_MARKER;
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+    PyMem_RawFree(uops);
+    PyMem_RawFree(actions);
+    return (int)sites;
+}
+
 static int
 uop_optimize(
     _PyInterpreterFrame *frame,
@@ -2035,6 +2249,7 @@ uop_optimize(
     _PyUOpInstruction *original = NULL;
     int original_length = length;
     if (!is_noopt) {
+        inline_values(buffer, length);
         length = unbox_values(buffer, length, &unboxed, &original);
         if (length < 0) {
             return -1;

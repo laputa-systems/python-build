@@ -1,8 +1,13 @@
+mod inline;
 mod unbox;
 
 use std::mem::MaybeUninit;
 use std::slice;
 
+pub use inline::{
+    INLINE_INIT_CALL, INLINE_KEEP, INLINE_MARK_RESUME_CHECK, INLINE_MARK_STACK_CHECK,
+    INLINE_PUSH_FRAME, INLINE_RETURN_VALUE, JitInlineUop, plan_inlining,
+};
 pub use unbox::{
     ACTION_COPY, ARITH_ADD, ARITH_MULTIPLY, ARITH_SUBTRACT, ARITH_TRUE_DIVIDE, EFFECT_BARRIER,
     EFFECT_ERROR, EFFECT_ERROR_NO_POP, EFFECT_EXIT, Inconsistent, JitOptStep, JitOptUop,
@@ -50,6 +55,33 @@ pub unsafe extern "C" fn _PyJitOpt_PlanUnboxing(
         Ok(Plan::Rewrite(_)) => 0,
         Err(Inconsistent) => -1,
     }
+}
+
+/// Plans inline-frame elision for one optimized tier-2 trace.
+///
+/// Returns the number of call sites rewritten, or -1 when `actions` is
+/// smaller than `uops`. On success every entry of `actions` is written.
+///
+/// # Safety
+///
+/// `uops` must point to `length` initialized descriptors and `actions` to
+/// `length` writable bytes, and the two regions must not overlap.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn _PyJitOpt_PlanInlining(
+    uops: *const JitInlineUop,
+    length: usize,
+    actions: *mut u8,
+    capacity: usize,
+) -> isize {
+    if capacity < length {
+        return -1;
+    }
+    // SAFETY: the caller provides `length` initialized descriptors at `uops`.
+    let uops = unsafe { slice::from_raw_parts(uops, length) };
+    // SAFETY: the caller provides `length` writable bytes at `actions`, a
+    // distinct allocation from `uops`.
+    let actions = unsafe { slice::from_raw_parts_mut(actions, length) };
+    plan_inlining(uops, actions) as isize
 }
 
 #[cfg(test)]
