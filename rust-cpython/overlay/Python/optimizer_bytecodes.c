@@ -186,6 +186,18 @@ dummy_func(void) {
         ss = sub_st;
     }
 
+    op(_STORE_SUBSCR_ARRAY_D, (value, array_st, sub_st -- ls, ss)) {
+        (void)value;
+        ls = array_st;
+        ss = sub_st;
+    }
+
+    op(_STORE_SUBSCR_ARRAY_I, (value, array_st, sub_st -- ls, ss)) {
+        (void)value;
+        ls = array_st;
+        ss = sub_st;
+    }
+
     op(_STORE_ATTR_SLOT, (index/1, value, owner -- o)) {
         (void)index;
         (void)value;

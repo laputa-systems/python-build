@@ -1605,6 +1605,8 @@ dummy_func(
         family(STORE_SUBSCR, INLINE_CACHE_ENTRIES_STORE_SUBSCR) = {
             STORE_SUBSCR_DICT,
             STORE_SUBSCR_LIST_INT,
+            STORE_SUBSCR_ARRAY_D,
+            STORE_SUBSCR_ARRAY_I,
         };
 
         specializing op(_SPECIALIZE_STORE_SUBSCR, (counter/1, container, sub -- container, sub)) {
@@ -1660,6 +1662,57 @@ dummy_func(
             ls = list_st;
             ss = sub_st;
             _Py_DECREF_TSTATE(tstate, old_value);
+        }
+
+        op(_GUARD_NOS_ARRAY_STORE_SUBSCRIPT, (nos, unused -- nos, unused)) {
+            PyObject *o = PyStackRef_AsPyObjectBorrow(nos);
+            PyMappingMethods *mp = Py_TYPE(o)->tp_as_mapping;
+            EXIT_IF(_PyArray_StoreSubscriptSlot == NULL || mp == NULL ||
+                    mp->mp_ass_subscript != _PyArray_StoreSubscriptSlot);
+        }
+
+        macro(STORE_SUBSCR_ARRAY_D) =
+            _GUARD_TOS_INT + unused/1 + _GUARD_NOS_ARRAY_STORE_SUBSCRIPT +
+            _STORE_SUBSCR_ARRAY_D + _POP_TOP_INT + POP_TOP;
+
+        op(_STORE_SUBSCR_ARRAY_D, (value, array_st, sub_st -- ls, ss)) {
+            PyObject *sub = PyStackRef_AsPyObjectBorrow(sub_st);
+            PyObject *array = PyStackRef_AsPyObjectBorrow(array_st);
+            PyObject *item = PyStackRef_AsPyObjectBorrow(value);
+
+            assert(PyLong_CheckExact(sub));
+            assert(_PyLong_IsCompact((PyLongObject *)sub));
+
+            Py_ssize_t index = _PyLong_CompactValue((PyLongObject *)sub);
+            int stored = _PyArray_StoreDoubleItem(array, index, item);
+            EXIT_IF(!stored);
+            STAT_INC(STORE_SUBSCR, hit);
+            INPUTS_DEAD();
+            ls = array_st;
+            ss = sub_st;
+            _Py_DECREF_TSTATE(tstate, PyStackRef_AsPyObjectSteal(value));
+        }
+
+        macro(STORE_SUBSCR_ARRAY_I) =
+            _GUARD_TOS_INT + unused/1 + _GUARD_NOS_ARRAY_STORE_SUBSCRIPT +
+            _STORE_SUBSCR_ARRAY_I + _POP_TOP_INT + POP_TOP;
+
+        op(_STORE_SUBSCR_ARRAY_I, (value, array_st, sub_st -- ls, ss)) {
+            PyObject *sub = PyStackRef_AsPyObjectBorrow(sub_st);
+            PyObject *array = PyStackRef_AsPyObjectBorrow(array_st);
+            PyObject *item = PyStackRef_AsPyObjectBorrow(value);
+
+            assert(PyLong_CheckExact(sub));
+            assert(_PyLong_IsCompact((PyLongObject *)sub));
+
+            Py_ssize_t index = _PyLong_CompactValue((PyLongObject *)sub);
+            int stored = _PyArray_StoreIntItem(array, index, item);
+            EXIT_IF(!stored);
+            STAT_INC(STORE_SUBSCR, hit);
+            INPUTS_DEAD();
+            ls = array_st;
+            ss = sub_st;
+            _Py_DECREF_TSTATE(tstate, PyStackRef_AsPyObjectSteal(value));
         }
 
         macro(STORE_SUBSCR_DICT) =

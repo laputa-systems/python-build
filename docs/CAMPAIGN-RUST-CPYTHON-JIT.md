@@ -616,8 +616,93 @@ typecodes, and checks that both load uops run. `jit_unbox_integration.py` is OK;
 the incumbent. `perf-climb-ref` is absent in this worktree, so the OD4
 `perf-climb-ref` comparison is unverified; against `perf-rust` the four kernels
 the early-reject pass reached are +2.0% to +3.6%. Stores (`array_ass_subscr`)
-stay generic at 1.3-2.2% of fft/lu samples and were not specialized. Timing is
-deferred under OD14.
+stayed generic at 1.3-2.2% of fft/lu samples in this slice and are specialized
+by the follow-up below. Timing is deferred under OD14.
+
+**Array store specialization (CORRECT, 2026-11-11).** Exact `array.array`
+stores with an exact non-negative compact int index specialize in
+`_Py_Specialize_StoreSubscr` for typecodes `d` and `i`, behind the same
+`_PyArray_GetSpecializationKind` type identity as the loads. A 16-kernel
+`perf.py profile --tool sample --jit-map` census on `perf-jit-genops` puts
+generic `_STORE_SUBSCR` at 0.34% mean, above 1% only on `scimark_fft` (2.45%,
+103/4201) and `scimark_monte_carlo` (1.18%, 50/4226); `scimark_sor` 0.76%,
+`scimark_lu` 0.73%, `nqueens` 0.17%, `scimark_sparse_mat_mult` 0.09%,
+`raytrace` 0.02% and the rest 0.0%. The 5.1% mean in **Bucket (f) is diffuse**
+does not reproduce as a generic-store share on this incumbent; all
+`_STORE_SUBSCR*` uops together measure 1.1% mean, so this item ranks on its
+peaks, not the mean. A recording `array.array` subclass (`.work/tmp/scripts/store_type_census.py`)
+identifies the hot sites: `FFT_transform_internal` and `FFT_inverse` on fft
+(4,097,000 and 1,024,000 stores in 500 iterations, typecode `d`, exact int
+index, exact float value), `Random.nextDouble` on monte_carlo (8,000,000,
+`d`/int/float), `Array2D.__setitem__` on sor (2,891,200, `d`/int/float),
+`LU_factor` on lu (9,850,500 `d`/int/float and 3,000 `i`/int/int pivot
+stores), `SparseCompRow_matmult` on sparse (1,000,000, `d`/int/float), and
+`Canvas.plot` on raytrace (100,000, `B`/int/int). No kernel's hot store runs
+through another exact type: nqueens' 0.17% site is `indices[-j]` on a list and
+stays generic, and sor's remaining generic share after the change is
+`SOR_execute` storing into the `Array2D` Python object.
+
+`STORE_SUBSCR`'s inline cache is one code unit
+(`Include/internal/pycore_code.h:132-136` at the pin) and the header's rule
+(`:61-63`) is that a cache-size change also updates `Lib/opcode.py` and the
+magic number, both outside this item's paths, so the guard cannot carry a type
+version. `_GUARD_NOS_ARRAY_STORE_SUBSCRIPT` instead compares
+`Py_TYPE(container)->tp_as_mapping->mp_ass_subscript` with the slot the array
+module registers from `array_modexec` through
+`_PyArray_RegisterStoreSubscript`, the same shape as
+`_GUARD_NOS_DICT_STORE_SUBSCRIPT`'s `_PyDict_StoreSubscript` check. It is exact
+for the store: a subtype with the inherited slot stores identically, while an
+overriding subtype, another mapping and every non-mapping fail it, and the
+guard also exits while the slot is unregistered, before `array` is first
+imported, so even crafted bytecode cannot pass a `str` or `tuple` to the store
+(found by the independent review, which crashed the unchecked form). The
+registration exists because `array` is a builtin linked after the bootstrap
+tools, so core cannot call its static slot directly; the direct export failed
+the `_freeze_module` link. `_STORE_SUBSCR_ARRAY_D`/`_I` bounds-check and write
+`ob_item` through `_PyArray_StoreDoubleItem`/`_PyArray_StoreIntItem` in
+`Python/specialize.c`. `d` accepts exact floats and exact compact ints; `i`
+accepts exact compact ints, whose range is a strict subset of C `int`, so a
+value that does not fit exits rather than truncating. Every other value (a
+`bool`, an int subclass, a non-compact int on `i`, a non-number on `d`), an
+out-of-range or negative-out-of-range index, an exact int index on another
+typecode, an `__index__` object, an overriding array subclass and a non-array
+mapping exit before any write, so tier 1 raises the byte-identical
+`IndexError` (`array assignment index out of range`), `TypeError` (`array
+indices must be integers`, `must be real number, not str`, `'float' object
+cannot be interpreted as an integer`) and `OverflowError` (`signed integer is
+greater than maximum`, `Python int too large to convert to C long`). The value
+is released with the tstate dealloc path; the uop stays escaping, so the JIT
+planner boxes an unboxed float or int before it. The specializer sees only the
+container and index, so a tier-1 site that always stores a value the fast path
+rejects (a float subclass, `True`, an int in [2**30, 2**31) into `i`)
+re-specializes after each miss instead of backing off; the review measured it
+8-15% slower per store than the incumbent with `PYTHON_JIT=0` and at parity
+with the JIT on. Passing the value to `_Py_Specialize_StoreSubscr` would fix
+it but changes a header the overlay does not carry, so it is a recorded cost
+for Close.
+
+On adjacent runs at the same scaled iterations, generic `_STORE_SUBSCR` falls
+2.79% → 0.0% on fft, replaced by `_GUARD_NOS_ARRAY_STORE_SUBSCRIPT` 3.07%
+(118/3841) and `_STORE_SUBSCR_ARRAY_D` 2.13% (82/3841); 1.04% → 0.0% on
+monte_carlo (guard 0.46%, store 0.65%); 0.90% → 0.0% on lu (guard 1.17%,
+store 0.64%); and 0.65% → 0.34% on sor, where the remainder is the `Array2D`
+object store and the array site takes 0.11% + 0.45%. Workload digests match
+between the two builds. `climb-step --correctness` against
+`perf-jit-genops` is CORRECT (advisory 0.9609): training and held-out digests
+match, 2,000 fuzz programs give 0 mismatches at 97.45% JIT coverage, and the
+suites differ only by the incumbent's five superseded `test_capi.test_opt` uop
+assertions. `rust-cpython/tests/jit_store_subscr_integration.py` asserts
+`STORE_SUBSCR_ARRAY_D`/`_I` in `dis(adaptive=True)` under both JIT settings
+before checking absolute results against a plain-list reference and finals
+recorded from the incumbent: mixed float, int, `bool`, int-subclass and
+non-compact-int values, negative and out-of-range int indices, the exact error
+strings, an `__index__` object, mid-loop append and pop, `f`/`B`/`l`
+typecodes, a plain subclass and an overriding subclass on a specialized site,
+one site alternating an array, list and dict, and one executor check per new
+uop. JIT code bytes grow 41,808 → 42,820 on fft, 66,156 → 66,656 on
+monte_carlo, 50,856 → 51,148 on sor and 59,252 → 60,104 on lu; the maximum
+stays raytrace at 457,068 (1.303x M0), inside the 2x bar. Peak RSS was not
+re-measured; OD4 runs at Close. Timing is deferred under OD14.
 
 **Generic `_BINARY_OP` specialization (CORRECT, 2026-11-10).** On
 `perf-jit-array` (`b356e9f`), generic `_BINARY_OP` with its callees is 9.6% of
@@ -1481,3 +1566,4 @@ Track C and R1 rows use the same columns, with the gate's headline ratio in
 | 2026-11-10 | e891 | J | T2 | `array.array` `d`/`i` subscript loads: generic `_BINARY_OP` with callees plus the `array_subscr` subtree sparse 54.2% + 8.2% → 0.0%, fft 25.2% + 2.6% → 4.8%, lu 18.1% + 2.4% → 0.0%, replaced by `_BINARY_OP_SUBSCR_ARRAY_D/I` at 29.2%, 9.2% and 9.1%; JIT code bytes ≤1.30x M0, peak RSS 0.997-1.008x incumbent | `perf-jit-popinline` | timing deferred (OD14); advisory 0.9277 | sparse generic `_BINARY_OP` 54.2% → 0.0%, fft 25.2% → 4.8%, lu 18.1% → 0.0% of samples | CORRECT (5 incumbent superseded `test_capi.test_opt` uop assertions; differential array test) | `rust-cpython/results/perf-bench/20261110T184902Z-perf-jit-popinline-vs-perf-jit-array`, `rust-cpython/results/perf-profile/20261110T1851*-perf-jit-{popinline,array}-scimark_{sparse_mat_mult,fft,lu}-sample` |
 | 2026-11-10 | e891 | J | T2 | generic `_BINARY_OP` specialization: monte_carlo `float += 2**31-1` 9.6% → 0.0% (replaced by `_BINARY_OP_ADD_FLOAT_INT` 8.8%), nbody `float ** float` 11.6% → 0.0% (replaced by `_BINARY_OP_POWER_FLOAT` 6.4%); JIT code bytes ≤1.303x M0, peak RSS 0.989-0.995x incumbent | `perf-jit-array` | timing deferred (OD14); advisory 0.9992 | monte_carlo generic `_BINARY_OP` 9.6% → 0.0%, nbody 11.6% → 0.0% of samples | CORRECT (5 incumbent superseded `test_capi.test_opt` uop assertions; genops integration test) | `rust-cpython/results/perf-bench/20261110T204736Z-perf-jit-array-vs-perf-jit-genops`, `rust-cpython/results/perf-profile/20261110T2021*-perf-jit-array-{scimark_monte_carlo,nbody}-sample`, `20261110T2046*-perf-jit-genops-{scimark_monte_carlo,nbody}-sample`, `20261110T205313Z-perf-jit-array-vs-perf-jit-genops` |
 | 2026-11-10 | e891 | J | T3 | Python-to-Python inline frames: eligible exact-args leaf call segments build the callee frame in datastack spare without linking it; side exits, deopts and errors materialize it before resuming; entry resume and stack-space checks fold into the call; generators, nested calls, escaping/error/periodic callees stay concrete | `perf-jit-genops` | timing deferred (OD14); advisory 1.0123 | incumbent-named bucket (a) richards 24.0% → 17.2%, raytrace 11.6% → 9.6%; including `_INLINE_*` call/frame uops 23.9% → 24.6% and 11.5% → 11.7% over two runs, so no fall; JIT code bytes ≤1.071x incumbent (sor), raytrace 457,404 (M0 457,068 at 1.30x) | DROPPED (correct; concrete-frame argument setup and refcount clear remain, under P1's 1% floor; 5 incumbent superseded `test_capi.test_opt` assertions; `jit_inline_integration.py` 18 absolute checks; lane 245/246, one pre-existing incumbent failure) | `rust-cpython/results/perf-bench/20261111T012030Z-perf-jit-genops-vs-perf-jit-inline`, `rust-cpython/results/perf-profile/20261110T2337*-perf-jit-{genops,inline}-{richards,raytrace}-sample`, repeat `20261111T0119*-...` |
+| 2026-11-11 | e891 | J | T2 | `array.array` `d`/`i` subscript stores: 16-kernel generic `_STORE_SUBSCR` census 0.34% mean, peaks fft 2.45% and monte_carlo 1.18%, and a recording-subclass type census puts every hot store on exact `d`/int/float (lu also `i`/int/int); slot-identity guard because the instruction's one-unit cache cannot hold a type version; JIT code bytes +292 to +1,012 on the four touched kernels, max raytrace 457,068 (1.303x M0) | `perf-jit-genops` | timing deferred (OD14); advisory 0.9609 | fft generic `_STORE_SUBSCR` 2.79% → 0.0%, monte_carlo 1.04% → 0.0%, lu 0.90% → 0.0%, sor 0.65% → 0.34% (remainder is the `Array2D` object store); new guard and store uops take 3.07% + 2.13% on fft, 0.46% + 0.65% on monte_carlo, 1.17% + 0.64% on lu, 0.11% + 0.45% on sor | CORRECT (5 incumbent superseded `test_capi.test_opt` uop assertions; differential store test) | `rust-cpython/results/perf-bench/20261111T030604Z-perf-jit-genops-vs-perf-jit-store`, `rust-cpython/results/perf-bench/20261111T030709Z-perf-jit-genops-vs-perf-jit-store`, `rust-cpython/results/perf-profile/20261111T0308*-perf-jit-genops-scimark_{fft,monte_carlo,sor,lu}-sample`, `20261111T0309*-perf-jit-store-scimark_{fft,monte_carlo,sor,lu}-sample` |

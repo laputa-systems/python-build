@@ -1622,6 +1622,17 @@ _Py_Specialize_StoreSubscr(_PyStackRef container_st, _PyStackRef sub_st, _Py_COD
         specialize(instr, STORE_SUBSCR_DICT);
         return;
     }
+    if (PyLong_CheckExact(sub) && _PyLong_IsNonNegativeCompact((PyLongObject *)sub) &&
+        strcmp(container_type->tp_name, "array.array") == 0)
+    {
+        int array_kind = _PyArray_GetSpecializationKind(container);
+        if (array_kind != 0) {
+            specialize(instr, array_kind == 1
+                       ? STORE_SUBSCR_ARRAY_D
+                       : STORE_SUBSCR_ARRAY_I);
+            return;
+        }
+    }
     SPECIALIZATION_FAIL(STORE_SUBSCR, store_subscr_fail_kind(container, sub));
     unspecialize(instr);
 }
@@ -3194,4 +3205,64 @@ _PyArray_ReadIntItem(PyObject *op, Py_ssize_t index, int *value)
     }
     *value = ((int *)self->ob_item)[index];
     return 1;
+}
+
+int
+_PyArray_StoreDoubleItem(PyObject *op, Py_ssize_t index, PyObject *value)
+{
+    arrayobject *self = (arrayobject *)op;
+    const char *typecode = self->ob_descr->typecode;
+    if (typecode[0] != 'd' || typecode[1] != '\0') {
+        return 0;
+    }
+    double item;
+    if (PyFloat_CheckExact(value)) {
+        item = PyFloat_AS_DOUBLE(value);
+    }
+    else if (PyLong_CheckExact(value) && _PyLong_IsCompact((PyLongObject *)value)) {
+        item = (double)_PyLong_CompactValue((PyLongObject *)value);
+    }
+    else {
+        return 0;
+    }
+    Py_ssize_t size = Py_SIZE(self);
+    if (index < 0) {
+        index += size;
+    }
+    if (index < 0 || index >= size) {
+        return 0;
+    }
+    ((double *)self->ob_item)[index] = item;
+    return 1;
+}
+
+int
+_PyArray_StoreIntItem(PyObject *op, Py_ssize_t index, PyObject *value)
+{
+    arrayobject *self = (arrayobject *)op;
+    const char *typecode = self->ob_descr->typecode;
+    if (typecode[0] != 'i' || typecode[1] != '\0') {
+        return 0;
+    }
+    if (!PyLong_CheckExact(value) || !_PyLong_IsCompact((PyLongObject *)value)) {
+        return 0;
+    }
+    int item = (int)_PyLong_CompactValue((PyLongObject *)value);
+    Py_ssize_t size = Py_SIZE(self);
+    if (index < 0) {
+        index += size;
+    }
+    if (index < 0 || index >= size) {
+        return 0;
+    }
+    ((int *)self->ob_item)[index] = item;
+    return 1;
+}
+
+int (*_PyArray_StoreSubscriptSlot)(PyObject *, PyObject *, PyObject *) = NULL;
+
+void
+_PyArray_RegisterStoreSubscript(int (*store)(PyObject *, PyObject *, PyObject *))
+{
+    _PyArray_StoreSubscriptSlot = store;
 }

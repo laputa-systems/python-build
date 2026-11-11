@@ -541,6 +541,8 @@ NON_ESCAPING_FUNCTIONS = (
     "_PyLong_FitsCompact",
     "_PyArray_ReadDoubleItem",
     "_PyArray_ReadIntItem",
+    "_PyArray_StoreDoubleItem",
+    "_PyArray_StoreIntItem",
     "PyFunction_GET_CODE",
     "PyFunction_GET_GLOBALS",
     "PyList_GET_ITEM",

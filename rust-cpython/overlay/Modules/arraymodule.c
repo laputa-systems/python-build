@@ -8,6 +8,7 @@
 #endif
 
 #include "Python.h"
+#include "pycore_array.h"
 #include "pycore_arrayobject.h"
 #include "pycore_bytesobject.h"   // _PyBytes_RepeatBuffer
 #include "pycore_call.h"          // _PyObject_CallMethod()
@@ -3397,6 +3398,8 @@ array_modexec(PyObject *m)
     array_state *state = get_array_state(m);
     PyObject *typecodes;
     const struct arraydescr *descr;
+
+    _PyArray_RegisterStoreSubscript(array_ass_subscr);
 
     state->array_reconstructor = NULL;
     /* Add interned strings */
