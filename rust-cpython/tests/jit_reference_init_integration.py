@@ -6,6 +6,7 @@ import sys
 
 PROGRAM = r'''
 import _opcode
+import _testcapi
 import gc
 import importlib.util
 import json
@@ -23,6 +24,33 @@ for enabled in (True, False):
     assert counts == ((512, 512),) * 4, counts
     assert gc.isenabled() == enabled
 (gc.enable if initial_gc else gc.disable)()
+_testcapi.start_counting_list_destroys()
+try:
+    for _ in range(2):
+        try:
+            probe.run()
+        except RuntimeError as error:
+            assert str(error) == 'reference probe requires no installed tracer'
+        else:
+            raise AssertionError('probe replaced an installed tracer')
+    tracked = [None]
+    del tracked
+finally:
+    destroyed = _testcapi.stop_counting_list_destroys()
+assert destroyed == 1, destroyed
+assert gc.isenabled() == initial_gc
+for failure_at in (0, 5, 64):
+    failed = False
+    _testcapi.set_nomemory(failure_at, failure_at + 1)
+    try:
+        probe.run()
+    except MemoryError:
+        failed = True
+    finally:
+        _testcapi.remove_mem_hooks()
+    assert failed, failure_at
+    assert gc.isenabled() == initial_gc
+    assert probe.run() == ((512, 512),) * 4
 
 def numeric(a, b, active_fn):
     values = []

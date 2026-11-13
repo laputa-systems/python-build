@@ -22,8 +22,10 @@ probe(PyObject *self, PyObject *unused)
 {
     struct counts counts = {{{0}}};
     PyObject *objects[4][256] = {{NULL}};
-    void *old_data;
-    PyRefTracer old_hook = PyRefTracer_GetTracer(&old_data);
+    if (PyRefTracer_GetTracer(NULL) != NULL) {
+        PyErr_SetString(PyExc_RuntimeError, "reference probe requires no installed tracer");
+        return NULL;
+    }
     int gc_enabled = PyGC_IsEnabled();
     int installed = 0, failed = 0;
     PyObject *exc_type = NULL, *exc_value = NULL, *exc_tb = NULL;
@@ -84,7 +86,7 @@ cleanup:
             Py_CLEAR(objects[t][i]);
         }
     }
-    if (installed && PyRefTracer_SetTracer(old_hook, old_data) < 0) {
+    if (installed && PyRefTracer_SetTracer(NULL, NULL) < 0) {
         failed = 1;
     }
     if (gc_enabled) {
