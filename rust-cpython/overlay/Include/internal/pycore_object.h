@@ -585,6 +585,52 @@ static inline void Py_DECREF_MORTAL_TSTATE(PyThreadState *tstate, PyObject *op)
 # define Py_DECREF_MORTAL_TSTATE(tstate, op) Py_DECREF(op)
 #endif
 
+#ifdef Py_TRACE_REFS
+extern void _Py_AddToAllObjects(PyObject *op);
+#endif
+
+static inline void
+_Py_NewReferenceNoTotalInline(PyObject *op)
+{
+    // Skip the immortal object check in Py_SET_REFCNT; always set refcnt to 1
+#if !defined(Py_GIL_DISABLED)
+#if SIZEOF_VOID_P > 4
+    op->ob_refcnt_full = 1;
+    assert(op->ob_refcnt == 1);
+    assert(op->ob_flags == 0);
+#else
+    op->ob_refcnt = 1;
+#endif
+#else
+    op->ob_flags = 0;
+    op->ob_mutex = (PyMutex){ 0 };
+#ifdef _Py_THREAD_SANITIZER
+    _Py_atomic_store_uintptr_relaxed(&op->ob_tid, _Py_ThreadId());
+    _Py_atomic_store_uint8_relaxed(&op->ob_gc_bits, 0);
+    _Py_atomic_store_uint32_relaxed(&op->ob_ref_local, 1);
+    _Py_atomic_store_ssize_relaxed(&op->ob_ref_shared, 0);
+#else
+    op->ob_tid = _Py_ThreadId();
+    op->ob_gc_bits = 0;
+    op->ob_ref_local = 1;
+    op->ob_ref_shared = 0;
+#endif
+#endif
+#ifdef Py_TRACE_REFS
+    _Py_AddToAllObjects(op);
+#endif
+    _PyReftracerTrack(op, PyRefTracer_CREATE);
+}
+
+static inline void
+_Py_NewReferenceInline(PyObject *op)
+{
+#ifdef Py_REF_DEBUG
+    _Py_IncRefTotal(_PyThreadState_GET());
+#endif
+    _Py_NewReferenceNoTotalInline(op);
+}
+
 /* Inline functions trading binary compatibility for speed:
    _PyObject_Init() is the fast version of PyObject_Init(), and
    _PyObject_InitVar() is the fast version of PyObject_InitVar().
@@ -597,7 +643,7 @@ _PyObject_Init(PyObject *op, PyTypeObject *typeobj)
     Py_SET_TYPE(op, typeobj);
     assert(_PyType_HasFeature(typeobj, Py_TPFLAGS_HEAPTYPE) || _Py_IsImmortal(typeobj));
     _Py_INCREF_TYPE(typeobj);
-    _Py_NewReference(op);
+    _Py_NewReferenceInline(op);
 }
 
 static inline void
@@ -884,7 +930,6 @@ extern void _PyDebug_PrintTotalRefs(void);
 #endif
 
 #ifdef Py_TRACE_REFS
-extern void _Py_AddToAllObjects(PyObject *op);
 extern void _Py_PrintReferences(PyInterpreterState *, FILE *);
 extern void _Py_PrintReferenceAddresses(PyInterpreterState *, FILE *);
 #endif
