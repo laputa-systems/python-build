@@ -494,22 +494,26 @@ class ComparisonContractTests(unittest.TestCase):
             perf._require_comparable_pair(self.side("base"), candidate)
 
     def test_unpinned_environment_is_rejected(self):
-        with mock.patch.object(perf.lb, "IS_LINUX", True), \
-                mock.patch.object(perf.lb, "doctor_report",
-                                  return_value={"ok": False, "problems": ["not pinned"]}):
-            with self.assertRaisesRegex(perf.LaneError, "not the pinned musl lane"):
-                perf._require_measurement_environment()
+        with (
+            mock.patch.object(perf.lb, "IS_LINUX", True),
+            mock.patch.object(perf.lb, "doctor_report",
+                              return_value={"ok": False, "problems": ["not pinned"]}),
+            self.assertRaisesRegex(perf.LaneError, "not the pinned musl lane"),
+        ):
+            perf._require_measurement_environment()
 
     def test_measure_refuses_unpinned_environment_before_sampling(self):
-        with mock.patch.object(perf, "selection", return_value=([], [], [])), \
-                mock.patch.object(perf, "_require_measurement_environment",
-                                  side_effect=perf.LaneError("not the pinned musl lane")), \
-                mock.patch.object(perf, "_run_bench") as run, \
-                mock.patch.object(perf, "_measure_module") as module:
-            with self.assertRaisesRegex(perf.LaneError, "not the pinned musl lane"):
-                perf._measure(baseline_ref="@control", candidate_ref="@candidate", workloads=[],
-                              modules=[], gate=False, runs=1, profile="quick", timing_only=False,
-                              min_idle=0, self_compare=False, record_baselines=False, memory_only=True)
+        with (
+            mock.patch.object(perf, "selection", return_value=([], [], [])),
+            mock.patch.object(perf, "_require_measurement_environment",
+                              side_effect=perf.LaneError("not the pinned musl lane")),
+            mock.patch.object(perf, "_run_bench") as run,
+            mock.patch.object(perf, "_measure_module") as module,
+            self.assertRaisesRegex(perf.LaneError, "not the pinned musl lane"),
+        ):
+            perf._measure(baseline_ref="@control", candidate_ref="@candidate", workloads=[],
+                          modules=[], gate=False, runs=1, profile="quick", timing_only=False,
+                          min_idle=0, self_compare=False, record_baselines=False, memory_only=True)
         run.assert_not_called()
         module.assert_not_called()
 

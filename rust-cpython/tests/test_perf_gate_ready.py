@@ -81,10 +81,12 @@ class PerfGateReadyTests(unittest.TestCase):
         self.assertEqual(identity["os_id"], "alpine")
 
     def test_non_x86_64_host_is_rejected(self):
-        with mock.patch.object(gate.platform, "machine", return_value="aarch64"), \
-                mock.patch.object(gate.platform, "system", return_value="Linux"):
-            with self.assertRaisesRegex(ValueError, "native Linux x86_64"):
-                gate.collect(Path("/"))
+        with (
+            mock.patch.object(gate.platform, "machine", return_value="aarch64"),
+            mock.patch.object(gate.platform, "system", return_value="Linux"),
+            self.assertRaisesRegex(ValueError, "native Linux x86_64"),
+        ):
+            gate.collect(Path("/"))
 
     def test_cli_reports_host_scope_for_pre_and_post_checks(self):
         for args, phase in ((["--json"], "pre"), (["--json", "-1"], "post")):
