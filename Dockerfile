@@ -56,7 +56,7 @@ assert {path.name for path in (root / 'toolchain').iterdir()} == {llvm['sha256']
     && /opt/llvm/bin/llvm-readelf -lW /opt/llvm/bin/lld | grep -q 'GNU_STACK.*0x800000' \
     && /opt/llvm/bin/llvm-readelf -lW /opt/llvm/bin/clang | grep -q 'GNU_STACK.*0x800000' \
     && printf '%s\n' --rtlib=compiler-rt --unwindlib=none -L/opt/llvm/lib '-isystem /usr/include/fortify' \
-        > "/opt/llvm/bin/$triple.cfg" \
+        >> "/opt/llvm/bin/$triple.cfg" \
     && printf '%s\n' -lc++abi -lunwind >> /opt/llvm/bin/clang++.cfg \
     && ln -s llvm-strip /opt/llvm/bin/strip \
     && addgroup -g 1000 builder \
