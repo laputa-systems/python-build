@@ -4748,7 +4748,7 @@ diff --git a/rust/src/policy.rs b/rust/src/policy.rs
 new file mode 100644
 --- /dev/null
 +++ b/rust/src/policy.rs
-@@ -0,0 +1,685 @@
+@@ -0,0 +1,686 @@
 +use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 +use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 +use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, WebPkiSupportedAlgorithms};
@@ -4919,7 +4919,8 @@ new file mode 100644
 +    use graviola::hashing::sha1::Sha1Context;
 +    use graviola::signing::rsa::VerifyingKey;
 +
-+    let key = VerifyingKey::from_pkcs1_der(cert.public_key().subject_public_key.data)
++    let public_key = cert.public_key();
++    let key = VerifyingKey::from_pkcs1_der(public_key.subject_public_key.data.as_ref())
 +        .map_err(|error| error.to_string())?;
 +    let mut digest = Sha1Context::new();
 +    digest.update(cert.tbs_certificate.as_ref());
