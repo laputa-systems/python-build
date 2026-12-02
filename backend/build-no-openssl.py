@@ -97,7 +97,7 @@ def linux_toolchain(jobs: int, target=None):
 
 
 def linux_isolation() -> dict:
-    interfaces = sorted(path.name for path in Path("/sys/class/net").iterdir())
+    interfaces = sorted(path.name for path in Path("/sys/class/net").iterdir() if path.is_dir())
     routes = Path("/proc/net/route").read_text().splitlines()[1:]
     default_routes = [line for line in routes if line.split()[1] == "00000000"]
     if (
