@@ -14,8 +14,8 @@ TARGET = "aarch64-apple-darwin"
 NOTICE_PREFIXES = ("LICENSE", "COPYING", "NOTICE")
 GRAVIOLA_SOURCE = (
     "git+https://github.com/laputa-systems/graviola?"
-    "rev=bbb6286c5bd312411a79feb165232b0b3a6b19fa#"
-    "bbb6286c5bd312411a79feb165232b0b3a6b19fa"
+    "rev=8b689d275ba52064f25ac4fefb8212bd2d858f39#"
+    "8b689d275ba52064f25ac4fefb8212bd2d858f39"
 )
 
 

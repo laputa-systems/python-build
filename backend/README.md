@@ -63,11 +63,11 @@ Certificate expiration includes the exact `notAfter` second. Canonical issuer
 names govern issuer selection, cycle detection, self-issued path-length checks,
 and CRL authority checks without changing signed bytes or keys.
 
-Legacy RSA/SHA1 root self-signatures use x509-parser's maintained Ring-backed
-verification API only during implicit-anchor classification. This restores valid
-Mozilla roots without enabling SHA1 for certificate paths or TLS signatures.
-The paired legacy-root test and all 82 security cases pass after this change.
-A root with a corrupted self-signature remains rejected, although OpenSSL
+Legacy RSA/SHA1 root self-signatures use Graviola's typed SHA1 context and
+verification-only RSA/SHA1 API only during implicit-anchor classification. This
+restores valid Mozilla roots without enabling SHA1 for certificate paths or TLS
+signatures. The paired valid/corrupted legacy-root test continues to require a
+valid self-signature for this implicit-anchor classification, although OpenSSL
 accepts its explicitly trusted copy without checking that self-signature.
 This deliberate restriction preserves the experiment's cryptographic
 self-signed-anchor invariant and remains a documented compatibility difference.
@@ -205,7 +205,7 @@ provide a production-ready OpenSSL replacement for CPython 3.15.1.
 provides a Python-level `ssl` adapter over rustls. The experiment vendors its
 2026.10.3 tag at commit `302423b49e494863d07630d50b15a9488ec85ef7` under
 `backend/vendor/rtls/` and replaces the native AWS-LC provider with
-[`rustls-graviola` 0.4.0](https://github.com/laputa-systems/graviola/tree/bbb6286c5bd312411a79feb165232b0b3a6b19fa/rustls-graviola),
+[`rustls-graviola` 0.4.0](https://github.com/laputa-systems/graviola/tree/8b689d275ba52064f25ac4fefb8212bd2d858f39/rustls-graviola),
 which uses Graviola 0.4.5 from the same pinned Laputa fork revision. The
 dependency changes, Rust adapter changes, and complete lockfile update are in
 [`rtls-graviola.patch`](rtls-graviola.patch); the PyO3 0.30.1 manifest and ABI
@@ -368,7 +368,7 @@ locked Alpine toolchains and the approved product CPU floors. Check static
 linking, runtime assumptions, architecture requirements, and unexpected
 dynamic dependencies.
 
-Graviola's [compatibility table](https://github.com/laputa-systems/graviola/blob/bbb6286c5bd312411a79feb165232b0b3a6b19fa/COMPATIBILITY.md)
+Graviola's [compatibility table](https://github.com/laputa-systems/graviola/blob/8b689d275ba52064f25ac4fefb8212bd2d858f39/COMPATIBILITY.md)
 lists Broadwell as its x86-64 floor. That is a candidate constraint for a
 future build, not a reason to change the product baseline today.
 

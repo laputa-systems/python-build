@@ -9,8 +9,8 @@ not runtime dependencies of the `python-build` tool or registry services.
 | --- | --- | --- |
 | `rustls-webpki` (locally adapted verified-path API) | 0.103.17 | ISC |
 | `rustls` (session metadata accessors) | 0.23.46 | Apache-2.0 OR ISC OR MIT |
-| `x509-parser` (signature-verification feature) | 0.16.0 | MIT OR Apache-2.0 |
-| `ring` (RSA/SHA1 implicit-anchor verification) | 0.17.14 | Apache-2.0 AND ISC |
+| `x509-parser` | 0.16.0 | MIT OR Apache-2.0 |
+| `ring` (WASI-only Rustls provider) | 0.17.14 | Apache-2.0 AND ISC |
 | RTLS source (`backend/vendor/rtls/`, commit `302423b49e494863d07630d50b15a9488ec85ef7`) | 2026.10.3 | MIT |
 | `pyo3` (upgrade, ABI3-py315) | 0.30.1 | MIT OR Apache-2.0 |
 | `rustls-graviola` | 0.4.0 | Apache-2.0 OR ISC OR MIT-0 |
@@ -22,10 +22,9 @@ not runtime dependencies of the `python-build` tool or registry services.
 | `crypto-common` | 0.2.2 | MIT OR Apache-2.0 |
 | `digest` | 0.11.3 | MIT OR Apache-2.0 |
 | `hybrid-array` | 0.4.15 | MIT OR Apache-2.0 |
-| `sha1` | 0.11.0 | MIT OR Apache-2.0 |
 
 `rustls-graviola` and `graviola` are from the Laputa-owned fork at revision
-[`bbb6286c5bd312411a79feb165232b0b3a6b19fa`](https://github.com/laputa-systems/graviola/tree/bbb6286c5bd312411a79feb165232b0b3a6b19fa).
+[`8b689d275ba52064f25ac4fefb8212bd2d858f39`](https://github.com/laputa-systems/graviola/tree/8b689d275ba52064f25ac4fefb8212bd2d858f39).
 The fork's root `LICENSE` carries the declared license expression for both
 packages. The lockfile also removes the AWS-LC
 native build dependencies. `r-efi` is recorded by Cargo for `getrandom`'s
@@ -47,10 +46,12 @@ DNS validation to the policy layer. The extracted source retains its ISC
 license notices. The CPython protocol-message enums in `ssl_metadata.py` are
 covered by the Python Software Foundation license.
 
-The x509-parser verification feature exercises the already locked Ring package
-for RSA/SHA1 self-signatures when classifying implicit trust anchors. It adds a
-dependency edge without adding a package version. SHA1 remains unavailable for
-leaf, intermediate, and TLS signature verification.
+The TLS backend uses Graviola's typed SHA1 context and verification-only
+RSA/SHA1 primitive for historical root self-signatures during implicit-anchor
+classification. The x509-parser `verify` feature and the direct `sha1` dependency
+are not enabled. SHA1 remains unavailable for leaf, intermediate, and TLS
+signature verification. Ring remains in the shared lock only for the WASI Rustls
+provider; it is not used for this root classification.
 
 The modern private-key policy removes the direct `md-5`, `des`, `aes`, `cbc`,
 `cipher`, and `base64ct` dependencies and the PKCS#8 `3des` feature. The
@@ -58,4 +59,4 @@ The modern private-key policy removes the direct `md-5`, `des`, `aes`, `cbc`,
 closure. AES, CBC, cipher, and base64ct remain transitive dependencies of
 modern PKCS#8 parsing and PBES2 encryption. No package versions or new
 licenses are added by this removal. The separate hashing backend and
-trusted-root SHA1 classification are unchanged.
+trusted-root SHA1 classification use the same owned Graviola implementation.
