@@ -60,7 +60,7 @@ for name, rate in (("shake_128", 168), ("shake_256", 136)):
         value = constructor(message[:size // 2])
         value.update(memoryview(message[size // 2:]))
         copied = value.copy()
-        for length in (0, 1, rate - 1, rate, rate + 1, 2 * rate + 1):
+        for length in (0, 1, rate - 1, rate, rate + 1, 2 * rate + 1, 1023, 1024, 1025, 2051):
             expected = constructor(message).digest(length)
             assert value.digest(length) == expected
             assert value.digest(length) == expected

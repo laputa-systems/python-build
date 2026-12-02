@@ -5,7 +5,7 @@ use std::{ptr, slice};
 
 use graviola::hashing::sha3::{
     Sha3_224Context, Sha3_256Context, Sha3_384Context, Sha3_512Context,
-    Shake128Context, Shake256Context,
+    Shake128, Shake128Context, Shake256, Shake256Context,
 };
 
 #[derive(Clone)]
@@ -40,11 +40,25 @@ impl State {
         }
     }
 
-    fn squeeze(&self, out: &mut [u8]) {
+    fn shake_reader(&self) -> ShakeReader {
         match self {
-            Self::Shake128(context) => context.clone().into_reader().read(out),
-            Self::Shake256(context) => context.clone().into_reader().read(out),
+            Self::Shake128(context) => ShakeReader::Shake128(context.clone().into_reader()),
+            Self::Shake256(context) => ShakeReader::Shake256(context.clone().into_reader()),
             _ => unreachable!(),
+        }
+    }
+}
+
+enum ShakeReader {
+    Shake128(Shake128),
+    Shake256(Shake256),
+}
+
+impl ShakeReader {
+    fn read(&mut self, out: &mut [u8]) {
+        match self {
+            Self::Shake128(reader) => reader.read(out),
+            Self::Shake256(reader) => reader.read(out),
         }
     }
 }
@@ -146,15 +160,23 @@ pub unsafe extern "C" fn python_graviola_sha3_digest(state: *const c_void, out: 
 /// # Safety
 /// `state` must be a live SHAKE state with no concurrent mutation. `out` must be writable
 /// for `len` bytes and disjoint from state; `len` must not exceed `isize::MAX`.
+/// The output need not be initialized and may be null when `len` is zero.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn python_graviola_shake_squeeze(state: *const c_void, out: *mut u8, len: usize) {
     ffi(|| {
-        let output = if len == 0 { &mut [] } else {
-            // SAFETY: The caller provides writable space for the requested output length.
-            unsafe { slice::from_raw_parts_mut(out, len) }
-        };
         // SAFETY: The caller guarantees that state is live and not being mutated.
-        unsafe { &*state.cast::<State>() }.squeeze(output);
+        let mut reader = unsafe { &*state.cast::<State>() }.shake_reader();
+        let mut buffer = [0u8; 1024];
+        let mut offset = 0;
+        while offset < len {
+            let chunk_len = (len - offset).min(buffer.len());
+            reader.read(&mut buffer[..chunk_len]);
+            // SAFETY: The caller provides writable space for all `len` bytes, and offset is in bounds.
+            let destination = unsafe { out.add(offset) };
+            // SAFETY: The initialized chunk and caller-provided destination are disjoint and valid.
+            unsafe { ptr::copy_nonoverlapping(buffer.as_ptr(), destination, chunk_len) };
+            offset += chunk_len;
+        }
     });
 }
 
@@ -214,5 +236,27 @@ mod tests {
             }
         }
         assert!(python_graviola_shake_new(0).is_null());
+    }
+
+    #[test]
+    fn shake_squeeze_initializes_uninitialized_output() {
+        for bits in [128, 256] {
+            let state = python_graviola_shake_new(bits);
+            assert!(!state.is_null());
+            let mut output = std::mem::MaybeUninit::<[u8; 2051]>::uninit();
+            let mut expected = [0u8; 2051];
+            // SAFETY: The state is live and exclusively owned; the input is valid for three bytes.
+            unsafe { python_graviola_sha3_update(state, b"abc".as_ptr(), 3) };
+            // SAFETY: A null output is allowed for a zero-length request.
+            unsafe { python_graviola_shake_squeeze(state, ptr::null_mut(), 0) };
+            // SAFETY: The output allocation is writable for all 2051 bytes.
+            unsafe { python_graviola_shake_squeeze(state, output.as_mut_ptr().cast(), expected.len()) };
+            // SAFETY: The expected buffer is writable for its full length and disjoint from state.
+            unsafe { python_graviola_shake_squeeze(state, expected.as_mut_ptr(), expected.len()) };
+            // SAFETY: The squeeze operation initialized every byte of the output.
+            assert_eq!(unsafe { output.assume_init() }, expected);
+            // SAFETY: The state is live and exclusively owned.
+            unsafe { python_graviola_sha3_free(state) };
+        }
     }
 }
