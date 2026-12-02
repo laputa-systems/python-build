@@ -7,7 +7,7 @@ use hmac::{Hmac, KeyInit, Mac, SimpleHmac};
 use md5::Md5;
 use ripemd::Ripemd160;
 use sha1::{Digest, Sha1};
-use sha2::{Sha224, Sha256, Sha384, Sha512, Sha512_224, Sha512_256};
+use sha2::{Sha224, Sha512_224, Sha512_256};
 use sha3::{Sha3_224, Sha3_256, Sha3_384, Sha3_512};
 use sm3::Sm3;
 
@@ -434,11 +434,41 @@ pbkdf2_simple!(pbkdf2_sha3_256, Sha3_256);
 pbkdf2_simple!(pbkdf2_sha3_384, Sha3_384);
 pbkdf2_simple!(pbkdf2_sha3_512, Sha3_512);
 
-fn hmac_md5_sha1(key: &[u8], first: &[u8], second: &[u8]) -> [u8; 36] {
-    let mut mac = Md5Sha1Hmac::new(key);
-    mac.update(first);
-    mac.update(second);
-    mac.digest()
+fn derive_pbkdf2_blocks<T: AsRef<[u8]>>(
+    salt: &[u8],
+    iterations: u32,
+    result: &mut [u8],
+    digest_size: usize,
+    hmac: impl Fn(&[u8], &[u8]) -> T,
+) {
+    for (index, output) in result.chunks_mut(digest_size).enumerate() {
+        let counter = ((index as u32) + 1).to_be_bytes();
+        let mut value = hmac(salt, &counter);
+        output.copy_from_slice(&value.as_ref()[..output.len()]);
+        for _ in 1..iterations {
+            value = hmac(value.as_ref(), &[]);
+            for (dst, byte) in output.iter_mut().zip(value.as_ref()) {
+                *dst ^= byte;
+            }
+        }
+    }
+}
+
+fn pbkdf2_graviola<H: Hash + Clone>(
+    password: &[u8],
+    salt: &[u8],
+    iterations: u32,
+    result: &mut [u8],
+) -> Result<(), hmac::digest::InvalidLength> {
+    let keyed = GraviolaHmac::<H>::new(password);
+    let digest_size = H::zeroed_output().as_ref().len();
+    derive_pbkdf2_blocks(salt, iterations, result, digest_size, |first, second| {
+        let mut mac = keyed.clone();
+        mac.update(first);
+        mac.update(second);
+        mac.finish()
+    });
+    Ok(())
 }
 
 fn pbkdf2_md5_sha1(
@@ -447,18 +477,13 @@ fn pbkdf2_md5_sha1(
     iterations: u32,
     result: &mut [u8],
 ) -> Result<(), hmac::digest::InvalidLength> {
-    for (index, output) in result.chunks_mut(36).enumerate() {
-        let counter = ((index as u32) + 1).to_be_bytes();
-        let mut value = hmac_md5_sha1(password, salt, &counter);
-        let mut block = value;
-        for _ in 1..iterations {
-            value = hmac_md5_sha1(password, &value, &[]);
-            for (dst, byte) in block.iter_mut().zip(value) {
-                *dst ^= byte;
-            }
-        }
-        output.copy_from_slice(&block[..output.len()]);
-    }
+    let keyed = Md5Sha1Hmac::new(password);
+    derive_pbkdf2_blocks(salt, iterations, result, 36, |first, second| {
+        let mut mac = keyed.clone();
+        mac.update(first);
+        mac.update(second);
+        mac.digest()
+    });
     Ok(())
 }
 
@@ -486,9 +511,9 @@ pub(crate) fn pbkdf2_parameters(
         "md5-sha1" => (36, pbkdf2_md5_sha1),
         "sha1" => (20, pbkdf2_for::<Sha1>),
         "sha224" => (28, pbkdf2_for::<Sha224>),
-        "sha256" => (32, pbkdf2_for::<Sha256>),
-        "sha384" => (48, pbkdf2_for::<Sha384>),
-        "sha512" => (64, pbkdf2_for::<Sha512>),
+        "sha256" => (32, pbkdf2_graviola::<hashing::Sha256>),
+        "sha384" => (48, pbkdf2_graviola::<hashing::Sha384>),
+        "sha512" => (64, pbkdf2_graviola::<hashing::Sha512>),
         "sha512_224" => (28, pbkdf2_for::<Sha512_224>),
         "sha512_256" => (32, pbkdf2_for::<Sha512_256>),
         "sha3_224" => (28, pbkdf2_sha3_224),
