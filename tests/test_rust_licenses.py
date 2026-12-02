@@ -25,7 +25,7 @@ class OwnedGitNoticeTests(unittest.TestCase):
         self.git_root = self.cargo_home / "git" / "checkouts"
         self.registry_root = self.cargo_home / "registry" / "src"
         self.checkout = self.git_root / "graviola-hash" / (
-            "bbb6286c5bd312411a79feb165232b0b3a6b19fa"
+            "8b689d275ba52064f25ac4fefb8212bd2d858f39"
         )
         self.repository = self.checkout
         self.repository.mkdir(parents=True)

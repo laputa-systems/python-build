@@ -130,7 +130,7 @@ diff --git a/rust/Cargo.lock b/rust/Cargo.lock
 @@ -297,0 +280,9 @@
 +name = "graviola"
 +version = "0.4.5"
-+source = "git+https://github.com/laputa-systems/graviola?rev=bbb6286c5bd312411a79feb165232b0b3a6b19fa#bbb6286c5bd312411a79feb165232b0b3a6b19fa"
++source = "git+https://github.com/laputa-systems/graviola?rev=8b689d275ba52064f25ac4fefb8212bd2d858f39#8b689d275ba52064f25ac4fefb8212bd2d858f39"
 +dependencies = [
 + "cfg-if",
 + "getrandom 0.4.3",
@@ -226,18 +226,18 @@ diff --git a/rust/Cargo.lock b/rust/Cargo.lock
 @@ -554 +526 @@
 - "syn 2.0.119",
 + "syn 3.0.6",
-@@ -596,6 +567,0 @@
+@@ -596,6 +567,1 @@
 - "aes",
 - "base64ct",
 - "cbc",
 - "cipher",
 - "des",
 - "md-5",
++ "graviola",
 @@ -605,0 +572 @@
 + "rustls-graviola",
-@@ -607,0 +575,2 @@
+@@ -607,0 +575 @@
 + "rustls-webpki",
-+ "sha1",
 @@ -623,4 +592 @@
 -source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
@@ -247,7 +247,7 @@ diff --git a/rust/Cargo.lock b/rust/Cargo.lock
 @@ -635,0 +602,9 @@
 +name = "rustls-graviola"
 +version = "0.4.0"
-+source = "git+https://github.com/laputa-systems/graviola?rev=bbb6286c5bd312411a79feb165232b0b3a6b19fa#bbb6286c5bd312411a79feb165232b0b3a6b19fa"
++source = "git+https://github.com/laputa-systems/graviola?rev=8b689d275ba52064f25ac4fefb8212bd2d858f39#8b689d275ba52064f25ac4fefb8212bd2d858f39"
 +dependencies = [
 + "graviola",
 + "rustls",
@@ -262,25 +262,11 @@ diff --git a/rust/Cargo.lock b/rust/Cargo.lock
 - "aws-lc-rs",
 +version = "0.103.17"
 +dependencies = [
-@@ -705,0 +678,11 @@
-+name = "sha1"
-+version = "0.11.0"
-+source = "registry+https://github.com/rust-lang/crates.io-index"
-+checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
-+dependencies = [
-+ "cfg-if",
-+ "cpufeatures 0.3.1",
-+ "digest 0.11.3",
-+]
-+
-+[[package]]
 @@ -712,2 +695,2 @@
 - "cpufeatures",
 - "digest",
 + "cpufeatures 0.2.17",
 + "digest 0.10.7",
-@@ -941,0 +925 @@
-+ "ring",
 diff --git a/rust/Cargo.toml b/rust/Cargo.toml
 --- a/rust/Cargo.toml
 +++ b/rust/Cargo.toml
@@ -292,8 +278,7 @@ diff --git a/rust/Cargo.toml b/rust/Cargo.toml
  rustls-pki-types = "1"
 -x509-parser = "0.16"
 -pkcs8 = { version = "0.10", features = ["encryption", "pem", "std", "3des"] }
-+x509-parser = { version = "0.16", features = ["verify"] }
-+sha1 = { version = "0.11.0", default-features = false }
++x509-parser = "0.16"
 +pkcs8 = { version = "0.10", features = ["encryption", "pem", "std"] }
  pem-rfc7468 = { version = "0.7", features = ["alloc"] }
 -# For traditional OpenSSL encrypted PEM key decryption (Proc-Type/DEK-Info)
@@ -310,7 +295,8 @@ diff --git a/rust/Cargo.toml b/rust/Cargo.toml
  [target.'cfg(not(target_os = "wasi"))'.dependencies]
 -rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "tls12", "std"] }
 +rustls = { version = "0.23", default-features = false, features = ["tls12", "std"] }
-+rustls-graviola = { git = "https://github.com/laputa-systems/graviola", rev = "bbb6286c5bd312411a79feb165232b0b3a6b19fa" }
++rustls-graviola = { git = "https://github.com/laputa-systems/graviola", rev = "8b689d275ba52064f25ac4fefb8212bd2d858f39" }
++graviola = { git = "https://github.com/laputa-systems/graviola", rev = "8b689d275ba52064f25ac4fefb8212bd2d858f39" }
  
  [package.metadata.maturin]
  python-source = "rtls"
@@ -4842,7 +4828,7 @@ diff --git a/rust/src/policy.rs b/rust/src/policy.rs
 new file mode 100644
 --- /dev/null
 +++ b/rust/src/policy.rs
-@@ -0,0 +1,673 @@
+@@ -0,0 +1,685 @@
 +use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 +use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 +use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, WebPkiSupportedAlgorithms};
@@ -4992,7 +4978,7 @@ new file mode 100644
 +        return public_key.algorithm.algorithm.to_id_string() == RSA_ENCRYPTION_OID
 +            && null_or_absent_parameters(cert.signature_algorithm.parameters.as_ref())
 +            && null_or_absent_parameters(public_key.algorithm.parameters.as_ref())
-+            && cert.verify_signature(None).is_ok();
++            && verify_legacy_root_signature(&cert).is_ok();
 +    }
 +    let Ok(key) = webpki::EndEntityCert::try_from(der) else { return false; };
 +    supported.all.iter().any(|algorithm| {
@@ -5007,6 +4993,18 @@ new file mode 100644
 +        if parsed_parameters != cert.signature_algorithm.parameters { return false; }
 +        key.verify_signature(*algorithm, cert.tbs_certificate.as_ref(), &cert.signature_value.data).is_ok()
 +    })
++}
++
++fn verify_legacy_root_signature(cert: &X509Certificate<'_>) -> Result<(), String> {
++    use graviola::hashing::sha1::Sha1Context;
++    use graviola::signing::rsa::VerifyingKey;
++
++    let key = VerifyingKey::from_pkcs1_der(cert.public_key().subject_public_key.data)
++        .map_err(|error| error.to_string())?;
++    let mut digest = Sha1Context::new();
++    digest.update(cert.tbs_certificate.as_ref());
++    key.verify_legacy_pkcs1_sha1_digest(&cert.signature_value.data, &digest.finish())
++        .map_err(|error| error.to_string())
 +}
 +
 +fn check_certificate(der: &[u8], is_anchor: bool, depth: usize, now: UnixTime, client: bool, strict: bool) -> Result<(), webpki::Error> {
@@ -6002,10 +6000,10 @@ diff --git a/rust/src/trust.rs b/rust/src/trust.rs
 new file mode 100644
 --- /dev/null
 +++ b/rust/src/trust.rs
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,251 @@
 +use pyo3::prelude::*;
 +use pyo3::types::PyBytes;
-+use sha1::{Digest, Sha1};
++use graviola::hashing::sha1::Sha1Context;
 +use x509_parser::prelude::*;
 +
 +#[pyfunction]
@@ -6030,7 +6028,9 @@ new file mode 100644
 +}
 +
 +pub(crate) fn subject_name_hash(canonical_name_der: &[u8]) -> u32 {
-+    let digest = Sha1::digest(canonical_name_der);
++    let mut digest = Sha1Context::new();
++    digest.update(canonical_name_der);
++    let digest = digest.finish();
 +    u32::from_le_bytes([digest[0], digest[1], digest[2], digest[3]])
 +}
 +
