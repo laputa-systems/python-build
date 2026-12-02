@@ -1,6 +1,7 @@
 mod python_ffi;
 
 use blake2::{Blake2b512, Blake2s256};
+use graviola::hashing::{self, hmac::Hmac as GraviolaHmac};
 use hmac::{Hmac, KeyInit, Mac, SimpleHmac};
 use md5::Md5;
 use ripemd::Ripemd160;
@@ -24,9 +25,9 @@ enum HmacState {
     Md5Sha1(Md5Sha1Hmac),
     Sha1(Hmac<Sha1>),
     Sha224(Hmac<Sha224>),
-    Sha256(Hmac<Sha256>),
-    Sha384(Hmac<Sha384>),
-    Sha512(Hmac<Sha512>),
+    Sha256(GraviolaHmac<hashing::Sha256>),
+    Sha384(GraviolaHmac<hashing::Sha384>),
+    Sha512(GraviolaHmac<hashing::Sha512>),
     Sha512_224(Hmac<Sha512_224>),
     Sha512_256(Hmac<Sha512_256>),
     Sha3_224(SimpleHmac<Sha3_224>),
@@ -57,15 +58,9 @@ impl HmacState {
             "sha224" => Hmac::<Sha224>::new_from_slice(key)
                 .map(Self::Sha224)
                 .map_err(invalid_length),
-            "sha256" => Hmac::<Sha256>::new_from_slice(key)
-                .map(Self::Sha256)
-                .map_err(invalid_length),
-            "sha384" => Hmac::<Sha384>::new_from_slice(key)
-                .map(Self::Sha384)
-                .map_err(invalid_length),
-            "sha512" => Hmac::<Sha512>::new_from_slice(key)
-                .map(Self::Sha512)
-                .map_err(invalid_length),
+            "sha256" => Ok(Self::Sha256(GraviolaHmac::new(key))),
+            "sha384" => Ok(Self::Sha384(GraviolaHmac::new(key))),
+            "sha512" => Ok(Self::Sha512(GraviolaHmac::new(key))),
             "sha512_224" => Hmac::<Sha512_224>::new_from_slice(key)
                 .map(Self::Sha512_224)
                 .map_err(invalid_length),
@@ -124,9 +119,9 @@ impl HmacState {
             Self::Md5Sha1(mac) => mac.digest().to_vec(),
             Self::Sha1(mac) => mac.clone().finalize().into_bytes().to_vec(),
             Self::Sha224(mac) => mac.clone().finalize().into_bytes().to_vec(),
-            Self::Sha256(mac) => mac.clone().finalize().into_bytes().to_vec(),
-            Self::Sha384(mac) => mac.clone().finalize().into_bytes().to_vec(),
-            Self::Sha512(mac) => mac.clone().finalize().into_bytes().to_vec(),
+            Self::Sha256(mac) => mac.clone().finish().as_ref().to_vec(),
+            Self::Sha384(mac) => mac.clone().finish().as_ref().to_vec(),
+            Self::Sha512(mac) => mac.clone().finish().as_ref().to_vec(),
             Self::Sha512_224(mac) => mac.clone().finalize().into_bytes().to_vec(),
             Self::Sha512_256(mac) => mac.clone().finalize().into_bytes().to_vec(),
             Self::Sha3_224(mac) => mac.clone().finalize().into_bytes().to_vec(),

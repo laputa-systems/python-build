@@ -2,13 +2,14 @@
 name = "hashlib-graviola"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 
 [lib]
 name = "_hashlib_graviola"
 crate-type = ["cdylib"]
 
 [dependencies]
+graviola = { git = "https://github.com/laputa-systems/graviola", rev = "8b689d275ba52064f25ac4fefb8212bd2d858f39" }
 blake2 = { version = "=0.11.0", default-features = false }
 hmac = { version = "=0.13.0", default-features = false }
 md-5 = { version = "=0.11.0", default-features = false }
