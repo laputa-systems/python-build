@@ -1,8 +1,9 @@
 # Third-party licenses
 
-The prototype vendors the pinned RTLS source under `backend/vendor/rtls/`
-and adds no production dependency. Its `rust/Cargo.lock` delta adds or changes
-these packages:
+The Python 3.15 TLS backend vendors the pinned RTLS source under
+`backend/vendor/rtls/`. This table records packages added or changed by the
+patched RTLS lockfile; they are build inputs for the Python product backend,
+not runtime dependencies of the `python-build` tool or registry services.
 
 | Package | Version | License expression |
 | --- | --- | --- |
@@ -13,11 +14,9 @@ these packages:
 | RTLS source (`backend/vendor/rtls/`, commit `302423b49e494863d07630d50b15a9488ec85ef7`) | 2026.10.3 | MIT |
 | `pyo3` (upgrade, ABI3-py315) | 0.30.1 | MIT OR Apache-2.0 |
 | `rustls-graviola` | 0.4.0 | Apache-2.0 OR ISC OR MIT-0 |
-| `graviola` | 0.4.1 | Apache-2.0 OR ISC OR MIT-0 |
-| `getrandom` | 0.3.4 | MIT OR Apache-2.0 |
-| `r-efi` | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later |
-| `wasip2` | 1.0.4+wasi-0.2.12 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
-| `wit-bindgen` | 0.57.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| `graviola` | 0.4.5 | Apache-2.0 OR ISC OR MIT-0 |
+| `getrandom` | 0.4.3 | MIT OR Apache-2.0 |
+| `r-efi` | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later |
 | `block-buffer` | 0.12.1 | MIT OR Apache-2.0 |
 | `cpufeatures` | 0.3.1 | MIT OR Apache-2.0 |
 | `crypto-common` | 0.2.2 | MIT OR Apache-2.0 |
@@ -25,12 +24,17 @@ these packages:
 | `hybrid-array` | 0.4.15 | MIT OR Apache-2.0 |
 | `sha1` | 0.11.0 | MIT OR Apache-2.0 |
 
-The `getrandom`, `r-efi`, `wasip2`, and `wit-bindgen` entries are target
-support dependencies recorded by Cargo. The lockfile also removes the AWS-LC
-native build dependencies. The PyO3 upgrade also moves `cc` to 1.10.0 and
+`rustls-graviola` and `graviola` are from the Laputa-owned fork at revision
+[`bbb6286c5bd312411a79feb165232b0b3a6b19fa`](https://github.com/laputa-systems/graviola/tree/bbb6286c5bd312411a79feb165232b0b3a6b19fa).
+The fork's root `LICENSE` carries the declared license expression for both
+packages. The lockfile also removes the AWS-LC
+native build dependencies. `r-efi` is recorded by Cargo for `getrandom`'s
+target support, but is absent from all three filtered product-target graphs.
+The PyO3 upgrade also moves `cc` to 1.10.0 and
 `find-msvc-tools` to 0.1.15; both remain MIT OR Apache-2.0. Exact registry
-checksums remain in [`rtls-graviola.patch`](rtls-graviola.patch) and
-[`rtls-pyo3-0.30.patch`](rtls-pyo3-0.30.patch).
+checksums remain in the complete lock update in
+[`rtls-graviola.patch`](rtls-graviola.patch). The separate
+[`rtls-pyo3-0.30.patch`](rtls-pyo3-0.30.patch) updates the manifest and ABI metadata.
 
 The no-`_ssl` contract harness uses certificate and key fixtures from the
 CPython 3.15.1 `Lib/test/certdata` directory, including its PSF-licensed test

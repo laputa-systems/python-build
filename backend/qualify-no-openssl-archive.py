@@ -1420,6 +1420,7 @@ def _rust_dependency_graph(build_run_dir: Path, run_dir: Path, research_driver, 
     cargo, rustc, kache = research_driver.rust_toolchain()
     cargo_home = build_run_dir / "cargo-home"
     registry_root = (cargo_home / "registry" / "src").resolve(strict=True)
+    git_root = (cargo_home / "git" / "checkouts").resolve(strict=True)
     temporary_root = run_dir / "cargo metadata work"
     temporary_root.mkdir()
     source_roots = {
@@ -1479,10 +1480,11 @@ def _rust_dependency_graph(build_run_dir: Path, run_dir: Path, research_driver, 
             normalized = package_name.lower().replace("_", "-")
             if "openssl" in normalized or normalized in {"libssl", "libcrypto"}:
                 raise QualificationDriverError(f"OpenSSL package is active in Rust graph: {package_name}")
-            _package_root, source_identity = module._package_location(
+            _package_root, source_identity, _notice_root = module._package_location(
                 package,
                 {key: path.resolve(strict=True) for key, path in source_roots.items()},
                 registry_root,
+                git_root,
             )
             package_id = package["id"]
             record = records.setdefault(

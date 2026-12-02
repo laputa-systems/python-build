@@ -205,10 +205,11 @@ provide a production-ready OpenSSL replacement for CPython 3.15.1.
 provides a Python-level `ssl` adapter over rustls. The experiment vendors its
 2026.10.3 tag at commit `302423b49e494863d07630d50b15a9488ec85ef7` under
 `backend/vendor/rtls/` and replaces the native AWS-LC provider with
-[`rustls-graviola` 0.4.0](https://crates.io/crates/rustls-graviola/0.4.0),
-which uses Graviola 0.4.1. The dependency changes, Rust adapter changes, and
-lockfile update are in [`rtls-graviola.patch`](rtls-graviola.patch); the PyO3
-0.30.1 upgrade is in [`rtls-pyo3-0.30.patch`](rtls-pyo3-0.30.patch).
+[`rustls-graviola` 0.4.0](https://github.com/laputa-systems/graviola/tree/bbb6286c5bd312411a79feb165232b0b3a6b19fa/rustls-graviola),
+which uses Graviola 0.4.5 from the same pinned Laputa fork revision. The
+dependency changes, Rust adapter changes, and complete lockfile update are in
+[`rtls-graviola.patch`](rtls-graviola.patch); the PyO3 0.30.1 manifest and ABI
+metadata update is in [`rtls-pyo3-0.30.patch`](rtls-pyo3-0.30.patch).
 The recorded licenses are in
 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md). The RTLS patches remove
 the AWS-LC native build crates and add Graviola plus target support crates.
@@ -350,7 +351,7 @@ supporting. These candidate floors do not change the production target
 registry. Rust and C code must use the same declared CPU contract, and
 qualification must run on hardware that satisfies it.
 
-Graviola 0.4.1 declares Rust 1.89, Rust 2024 edition, and the license
+Graviola 0.4.5 declares Rust 1.89, Rust 2024 edition, and the license
 expression `Apache-2.0 OR ISC OR MIT-0`. `rustls-graviola` 0.4.0 declares Rust
 1.85. The upstream project has test-vector, fuzzing, and constant-time test
 work; formally verified routines cover selected cryptographic code, not the
@@ -367,7 +368,7 @@ locked Alpine toolchains and the approved product CPU floors. Check static
 linking, runtime assumptions, architecture requirements, and unexpected
 dynamic dependencies.
 
-Graviola's [compatibility table](https://github.com/ctz/graviola/blob/v/0.4.1/COMPATIBILITY.md)
+Graviola's [compatibility table](https://github.com/laputa-systems/graviola/blob/bbb6286c5bd312411a79feb165232b0b3a6b19fa/COMPATIBILITY.md)
 lists Broadwell as its x86-64 floor. That is a candidate constraint for a
 future build, not a reason to change the product baseline today.
 

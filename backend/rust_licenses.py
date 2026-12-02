@@ -7,14 +7,33 @@ import shutil
 import subprocess
 import tempfile
 from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
 
 TARGET = "aarch64-apple-darwin"
 NOTICE_PREFIXES = ("LICENSE", "COPYING", "NOTICE")
+GRAVIOLA_SOURCE = (
+    "git+https://github.com/laputa-systems/graviola?"
+    "rev=bbb6286c5bd312411a79feb165232b0b3a6b19fa#"
+    "bbb6286c5bd312411a79feb165232b0b3a6b19fa"
+)
 
 
 class LicenseCollectionError(Exception):
     pass
+
+
+@dataclass
+class _LicenseRecord:
+    id: str
+    name: str
+    version: str
+    source_identity: str
+    license: str | None
+    license_file: str | None
+    notices: list[tuple[Path, Path]]
+    used_by: list[str]
+    output_name: str = ""
 
 
 def _is_notice(path: Path) -> bool:
@@ -137,7 +156,8 @@ def _package_location(
     package: dict,
     source_roots: dict[str, Path],
     registry_root: Path,
-) -> tuple[Path, str]:
+    git_root: Path | None,
+) -> tuple[Path, str, Path]:
     manifest_value = package.get("manifest_path")
     if not isinstance(manifest_value, str):
         raise LicenseCollectionError("resolved Cargo package has no manifest path")
@@ -156,19 +176,31 @@ def _package_location(
         for label, source_root in source_roots.items():
             if _inside(manifest, source_root):
                 relative = package_root.relative_to(source_root).as_posix() or "."
-                return package_root, f"local:{label}/{relative}"
+                return package_root, f"local:{label}/{relative}", package_root
         raise LicenseCollectionError(
             f"local Cargo package is outside the checked source roots: {package.get('name')}"
         )
     if not isinstance(source, str) or not source.startswith("registry+"):
-        raise LicenseCollectionError(
-            f"Cargo package has an unsupported source identity: {package.get('name')}"
-        )
+        if (
+            source != GRAVIOLA_SOURCE
+            or package.get("name") not in {"graviola", "rustls-graviola"}
+        ):
+            raise LicenseCollectionError(
+                f"Cargo package has an unsupported source identity: {package.get('name')}"
+            )
+        if git_root is None or not _inside(manifest, git_root):
+            raise LicenseCollectionError(
+                f"owned Graviola package is outside the locked Cargo source cache: {package.get('name')}"
+            )
+        repository_root = package_root.parent.resolve(strict=True)
+        if not _inside(repository_root, git_root) or not (repository_root / "LICENSE").is_file():
+            raise LicenseCollectionError("owned Graviola repository license is missing")
+        return package_root, source, repository_root
     if not _inside(manifest, registry_root):
         raise LicenseCollectionError(
             f"registry package is outside the locked Cargo source cache: {package.get('name')}"
         )
-    return package_root, source
+    return package_root, source, package_root
 
 
 def _license_file(package: dict, package_root: Path) -> tuple[Path | None, str | None]:
@@ -193,10 +225,10 @@ def _license_file(package: dict, package_root: Path) -> tuple[Path | None, str |
     return candidate, candidate.relative_to(package_root).as_posix()
 
 
-def _notice_files(package_root: Path, declared: Path | None) -> list[Path]:
+def _notice_files(package_root: Path, notice_root: Path, declared: Path | None) -> list[tuple[Path, Path]]:
     found = set()
     if declared is not None:
-        found.add(declared)
+        found.add((declared, package_root))
     for path in package_root.rglob("*"):
         relative = path.relative_to(package_root)
         license_directory = any(
@@ -219,8 +251,14 @@ def _notice_files(package_root: Path, declared: Path | None) -> list[Path]:
             resolved = path.resolve(strict=True)
             if not _inside(resolved, package_root):
                 raise LicenseCollectionError("license notice escapes its source package")
-            found.add(resolved)
-    return sorted(found, key=lambda path: path.relative_to(package_root).as_posix())
+            found.add((resolved, package_root))
+    if notice_root != package_root:
+        for path in notice_root.iterdir():
+            if path.is_symlink():
+                raise LicenseCollectionError("owned Graviola repository notice is a symbolic link")
+            if path.is_file() and _is_notice(path):
+                found.add((path.resolve(strict=True), notice_root))
+    return sorted(found, key=lambda item: (item[1].as_posix(), item[0].name))
 
 
 def _safe_component(value: str) -> str:
@@ -265,6 +303,8 @@ def install_rust_licenses(
         if not manifest.is_file() or not _inside(manifest, roots[name]):
             raise LicenseCollectionError(f"Cargo manifest is outside its checked source root: {name}")
     registry_root = (cargo_home / "registry" / "src").resolve(strict=True)
+    git_root_path = cargo_home / "git" / "checkouts"
+    git_root = git_root_path.resolve(strict=True) if git_root_path.is_dir() else None
 
     packages: dict[str, dict] = {}
     for name in sorted(manifests):
@@ -276,7 +316,7 @@ def install_rust_licenses(
                 raise LicenseCollectionError("Cargo returned conflicting package identities")
             item["used_by"].add(name)
 
-    records = []
+    records: list[_LicenseRecord] = []
     for package_id, item in packages.items():
         package = item["package"]
         package_name = package.get("name")
@@ -286,39 +326,40 @@ def install_rust_licenses(
         normalized_name = package_name.lower().replace("_", "-")
         if "openssl" in normalized_name or normalized_name in {"libssl", "libcrypto"}:
             raise LicenseCollectionError(f"OpenSSL dependency is active: {package_name}")
-        package_root, source_identity = _package_location(package, roots, registry_root)
+        package_root, source_identity, notice_root = _package_location(
+            package, roots, registry_root, git_root
+        )
         declared_path, declared_relative = _license_file(package, package_root)
         license_expression = package.get("license")
         if license_expression is not None and not isinstance(license_expression, str):
             raise LicenseCollectionError("Cargo license expression is not text")
-        notices = _notice_files(package_root, declared_path)
+        notices = _notice_files(package_root, notice_root, declared_path)
         records.append(
-            {
-                "id": package_id,
-                "name": package_name,
-                "version": version,
-                "source_identity": source_identity,
-                "package_root": package_root,
-                "license": license_expression,
-                "license_file": declared_relative,
-                "notices": notices,
-                "used_by": sorted(item["used_by"]),
-            }
+            _LicenseRecord(
+                id=package_id,
+                name=package_name,
+                version=version,
+                source_identity=source_identity,
+                license=license_expression,
+                license_file=declared_relative,
+                notices=notices,
+                used_by=sorted(item["used_by"]),
+            )
         )
-    records.sort(key=lambda item: (item["name"], item["version"], item["source_identity"]))
+    records.sort(key=lambda item: (item.name, item.version, item.source_identity))
 
-    names = [f"{record['name']}-{record['version']}" for record in records]
+    names = [f"{record.name}-{record.version}" for record in records]
     duplicates = {name for name in names if names.count(name) > 1}
     output_names = {}
     for record in records:
-        base = f"{record['name']}-{record['version']}"
+        base = f"{record.name}-{record.version}"
         output_name = _safe_component(base)
         if base in duplicates:
-            output_name += "--" + _safe_component(record["source_identity"])
+            output_name += "--" + _safe_component(record.source_identity)
         if output_name in output_names:
             raise LicenseCollectionError("Cargo packages collide in the license output")
-        output_names[output_name] = record["id"]
-        record["output_name"] = output_name
+        output_names[output_name] = record.id
+        record.output_name = output_name
 
     license_parent = prefix / "share" / "licenses" / "python-build"
     for directory in (prefix / "share", prefix / "share/licenses", license_parent):
@@ -334,12 +375,12 @@ def install_rust_licenses(
         (staging / "notices").mkdir(parents=True)
         notice_paths = set()
         for record in records:
-            package_destination = Path("notices") / "packages" / record["output_name"]
-            for notice in record["notices"]:
+            package_destination = Path("notices") / "packages" / record.output_name
+            for notice, source_root in record.notices:
                 notice_paths.add(
                     _copy_notice(
                         notice,
-                        record["package_root"],
+                        source_root,
                         staging,
                         package_destination,
                     )
@@ -381,23 +422,23 @@ def install_rust_licenses(
             "",
         ]
         for record in records:
-            license_text = record["license"] or "not declared in Cargo metadata"
-            license_file_text = record["license_file"] or "not declared"
+            license_text = record.license or "not declared in Cargo metadata"
+            license_file_text = record.license_file or "not declared"
             lines.extend(
                 (
-                    f"### `{record['name']}` {record['version']}",
-                    f"- Source: `{record['source_identity']}`",
+                    f"### `{record.name}` {record.version}",
+                    f"- Source: `{record.source_identity}`",
                     f"- Cargo license: `{license_text}`",
                     f"- Cargo license file: `{license_file_text}`",
-                    f"- Used by: {', '.join(record['used_by'])}",
+                    f"- Used by: {', '.join(record.used_by)}",
                 )
             )
-            if record["notices"]:
+            if record.notices:
                 lines.append("- Notices:")
-                prefix_path = Path("notices") / "packages" / record["output_name"]
-                for notice in record["notices"]:
+                prefix_path = Path("notices") / "packages" / record.output_name
+                for notice, source_root in record.notices:
                     relative = (
-                        prefix_path / notice.relative_to(record["package_root"])
+                        prefix_path / notice.relative_to(source_root)
                     ).as_posix()
                     lines.append(f"  - `{relative}`")
             else:

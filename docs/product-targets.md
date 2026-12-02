@@ -29,7 +29,10 @@ The product is fully OpenSSL-free: its candidate excludes OpenSSL source
 and linkage; the pinned OpenSSL input serves the separate reference build.
 Compiled `_ssl` and `_hashlib` are disabled in `Modules/Setup.local`,
 and TLS plus hashing run on the RTLS/rustls-graviola backend built with the
-pinned nightly Rust toolchain. Rust extensions use the musl dynamic CRT
+pinned nightly Rust toolchain. The production RTLS lock pins both
+`rustls-graviola` 0.4.0 and Graviola 0.4.5 to Laputa Graviola revision
+`bbb6286c5bd312411a79feb165232b0b3a6b19fa`; the research overlay remains
+separate. Rust extensions use the musl dynamic CRT
 (`-crt-static` is mandatory: rustc cannot emit cdylib/proc-macro artifacts
 with a static CRT); no glibc symbols may appear in any payload. Do not claim a
 build-time gain without a clean before-and-after measurement.

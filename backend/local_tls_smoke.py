@@ -73,7 +73,7 @@ def exchange(server_module, label):
 
 if ssl._rustls.crypto_provider() != "rustls-graviola":
     raise AssertionError("RTLS is not using the Graviola provider")
-if ssl._rustls.graviola_version() != "0.4.1":
+if ssl._rustls.graviola_version() != "0.4.5":
     raise AssertionError("unexpected Graviola version")
 
 exchange(ssl, "Graviola")
