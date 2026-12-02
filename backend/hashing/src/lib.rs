@@ -2,13 +2,13 @@ mod python_ffi;
 
 use blake2::{Blake2b512, Blake2s256};
 use graviola::hashing::{self, Hash, HashContext, hmac::Hmac as GraviolaHmac};
+use graviola::hashing::hmac::{HmacSha1, HmacSha224, HmacSha512_224, HmacSha512_256};
 use graviola::hashing::sha1::Sha1Context;
 use graviola::hashing::sha2::{Sha224Context, Sha512_224Context, Sha512_256Context};
 use hmac::{Hmac, KeyInit, Mac, SimpleHmac};
 use md5::Md5;
 use ripemd::Ripemd160;
-use sha1::{Digest, Sha1};
-use sha2::{Sha224, Sha512_224, Sha512_256};
+use hmac::digest::Digest;
 use sha3::{Sha3_224, Sha3_256, Sha3_384, Sha3_512};
 use sm3::Sm3;
 
@@ -25,13 +25,13 @@ enum HmacState {
     Blake2s(SimpleHmac<Blake2s256>),
     Md5(Hmac<Md5>),
     Md5Sha1(Md5Sha1Hmac),
-    Sha1(Hmac<Sha1>),
-    Sha224(Hmac<Sha224>),
+    Sha1(HmacSha1),
+    Sha224(HmacSha224),
     Sha256(GraviolaHmac<hashing::Sha256>),
     Sha384(GraviolaHmac<hashing::Sha384>),
     Sha512(GraviolaHmac<hashing::Sha512>),
-    Sha512_224(Hmac<Sha512_224>),
-    Sha512_256(Hmac<Sha512_256>),
+    Sha512_224(HmacSha512_224),
+    Sha512_256(HmacSha512_256),
     Sha3_224(SimpleHmac<Sha3_224>),
     Sha3_256(SimpleHmac<Sha3_256>),
     Sha3_384(SimpleHmac<Sha3_384>),
@@ -54,21 +54,13 @@ impl HmacState {
                 .map(Self::Md5)
                 .map_err(invalid_length),
             "md5-sha1" => Ok(Self::Md5Sha1(Md5Sha1Hmac::new(key))),
-            "sha1" => Hmac::<Sha1>::new_from_slice(key)
-                .map(Self::Sha1)
-                .map_err(invalid_length),
-            "sha224" => Hmac::<Sha224>::new_from_slice(key)
-                .map(Self::Sha224)
-                .map_err(invalid_length),
+            "sha1" => Ok(Self::Sha1(HmacSha1::new(key))),
+            "sha224" => Ok(Self::Sha224(HmacSha224::new(key))),
             "sha256" => Ok(Self::Sha256(GraviolaHmac::new(key))),
             "sha384" => Ok(Self::Sha384(GraviolaHmac::new(key))),
             "sha512" => Ok(Self::Sha512(GraviolaHmac::new(key))),
-            "sha512_224" => Hmac::<Sha512_224>::new_from_slice(key)
-                .map(Self::Sha512_224)
-                .map_err(invalid_length),
-            "sha512_256" => Hmac::<Sha512_256>::new_from_slice(key)
-                .map(Self::Sha512_256)
-                .map_err(invalid_length),
+            "sha512_224" => Ok(Self::Sha512_224(HmacSha512_224::new(key))),
+            "sha512_256" => Ok(Self::Sha512_256(HmacSha512_256::new(key))),
             "sha3_224" => SimpleHmac::<Sha3_224>::new_from_slice(key)
                 .map(Self::Sha3_224)
                 .map_err(invalid_length),
@@ -119,13 +111,13 @@ impl HmacState {
             Self::Blake2s(mac) => mac.clone().finalize().into_bytes().to_vec(),
             Self::Md5(mac) => mac.clone().finalize().into_bytes().to_vec(),
             Self::Md5Sha1(mac) => mac.digest().to_vec(),
-            Self::Sha1(mac) => mac.clone().finalize().into_bytes().to_vec(),
-            Self::Sha224(mac) => mac.clone().finalize().into_bytes().to_vec(),
+            Self::Sha1(mac) => mac.clone().finish().to_vec(),
+            Self::Sha224(mac) => mac.clone().finish().to_vec(),
             Self::Sha256(mac) => mac.clone().finish().as_ref().to_vec(),
             Self::Sha384(mac) => mac.clone().finish().as_ref().to_vec(),
             Self::Sha512(mac) => mac.clone().finish().as_ref().to_vec(),
-            Self::Sha512_224(mac) => mac.clone().finalize().into_bytes().to_vec(),
-            Self::Sha512_256(mac) => mac.clone().finalize().into_bytes().to_vec(),
+            Self::Sha512_224(mac) => mac.clone().finish().to_vec(),
+            Self::Sha512_256(mac) => mac.clone().finish().to_vec(),
             Self::Sha3_224(mac) => mac.clone().finalize().into_bytes().to_vec(),
             Self::Sha3_256(mac) => mac.clone().finalize().into_bytes().to_vec(),
             Self::Sha3_384(mac) => mac.clone().finalize().into_bytes().to_vec(),
@@ -459,21 +451,19 @@ fn derive_pbkdf2_blocks<T: AsRef<[u8]>>(
     }
 }
 
-fn pbkdf2_graviola<H: Hash + Clone>(
-    password: &[u8],
-    salt: &[u8],
-    iterations: u32,
-    result: &mut [u8],
-) -> Result<(), hmac::digest::InvalidLength> {
-    let keyed = GraviolaHmac::<H>::new(password);
-    let digest_size = H::zeroed_output().as_ref().len();
-    derive_pbkdf2_blocks(salt, iterations, result, digest_size, |first, second| {
-        let mut mac = keyed.clone();
-        mac.update(first);
-        mac.update(second);
-        mac.finish()
-    });
-    Ok(())
+macro_rules! graviola_pbkdf2 {
+    ($mac:ty, $size:expr) => {
+        ($size, |password, salt, iterations, result| {
+            let keyed = <$mac>::new(password);
+            derive_pbkdf2_blocks(salt, iterations, result, $size, |first, second| {
+                let mut mac = keyed.clone();
+                mac.update(first);
+                mac.update(second);
+                mac.finish()
+            });
+            Ok(())
+        })
+    };
 }
 
 fn pbkdf2_md5_sha1(
@@ -514,13 +504,13 @@ pub(crate) fn pbkdf2_parameters(
         "blake2b" => (64, pbkdf2_blake2b),
         "blake2s" => (32, pbkdf2_blake2s),
         "md5-sha1" => (36, pbkdf2_md5_sha1),
-        "sha1" => (20, pbkdf2_for::<Sha1>),
-        "sha224" => (28, pbkdf2_for::<Sha224>),
-        "sha256" => (32, pbkdf2_graviola::<hashing::Sha256>),
-        "sha384" => (48, pbkdf2_graviola::<hashing::Sha384>),
-        "sha512" => (64, pbkdf2_graviola::<hashing::Sha512>),
-        "sha512_224" => (28, pbkdf2_for::<Sha512_224>),
-        "sha512_256" => (32, pbkdf2_for::<Sha512_256>),
+        "sha1" => graviola_pbkdf2!(HmacSha1, 20),
+        "sha224" => graviola_pbkdf2!(HmacSha224, 28),
+        "sha256" => graviola_pbkdf2!(GraviolaHmac<hashing::Sha256>, 32),
+        "sha384" => graviola_pbkdf2!(GraviolaHmac<hashing::Sha384>, 48),
+        "sha512" => graviola_pbkdf2!(GraviolaHmac<hashing::Sha512>, 64),
+        "sha512_224" => graviola_pbkdf2!(HmacSha512_224, 28),
+        "sha512_256" => graviola_pbkdf2!(HmacSha512_256, 32),
         "sha3_224" => (28, pbkdf2_sha3_224),
         "sha3_256" => (32, pbkdf2_sha3_256),
         "sha3_384" => (48, pbkdf2_sha3_384),

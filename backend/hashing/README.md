@@ -1,9 +1,9 @@
 # OpenSSL-free hashlib backend
 
 The Python facade and Rust extension implement CPython's `_hashlib` module.
-SHA-256, SHA-384 and SHA-512 use the pinned Laputa Graviola fork for
-streaming digests, HMAC and PBKDF2-HMAC. SHA-1, SHA-224, SHA-512/224 and SHA-512/256 digest objects also use
-Graviola. MD5-SHA1 combines MD5 with Graviola SHA-1 for hashes, HMAC
+SHA-1, SHA-224, SHA-256, SHA-384, SHA-512, SHA-512/224 and SHA-512/256
+use the pinned Laputa Graviola fork for streaming digests, HMAC and PBKDF2-HMAC.
+MD5-SHA1 combines MD5 with Graviola SHA-1 for hashes, HMAC
 and PBKDF2-HMAC.
 
 CPython supplies MD5, SHA-3, SHAKE and BLAKE2 digests. RustCrypto

@@ -77,7 +77,7 @@ diff --git a/rust/Cargo.lock b/rust/Cargo.lock
 @@ -297,0 +243,9 @@
 +name = "graviola"
 +version = "0.4.5"
-+source = "git+https://github.com/laputa-systems/graviola?rev=000c6abf156da0b5cd6e56349e9f505b0035dc71#000c6abf156da0b5cd6e56349e9f505b0035dc71"
++source = "git+https://github.com/laputa-systems/graviola?rev=b391de7a67a0dd2b4f3acd42fc51af5f20160f64#b391de7a67a0dd2b4f3acd42fc51af5f20160f64"
 +dependencies = [
 + "cfg-if",
 + "getrandom 0.4.3",
@@ -173,7 +173,7 @@ diff --git a/rust/Cargo.lock b/rust/Cargo.lock
 @@ -635,0 +556,9 @@
 +name = "rustls-graviola"
 +version = "0.4.0"
-+source = "git+https://github.com/laputa-systems/graviola?rev=000c6abf156da0b5cd6e56349e9f505b0035dc71#000c6abf156da0b5cd6e56349e9f505b0035dc71"
++source = "git+https://github.com/laputa-systems/graviola?rev=b391de7a67a0dd2b4f3acd42fc51af5f20160f64#b391de7a67a0dd2b4f3acd42fc51af5f20160f64"
 +dependencies = [
 + "graviola",
 + "rustls",
@@ -215,8 +215,8 @@ diff --git a/rust/Cargo.toml b/rust/Cargo.toml
  [target.'cfg(not(target_os = "wasi"))'.dependencies]
 -rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "tls12", "std"] }
 +rustls = { version = "0.23", default-features = false, features = ["tls12", "std"] }
-+rustls-graviola = { git = "https://github.com/laputa-systems/graviola", rev = "000c6abf156da0b5cd6e56349e9f505b0035dc71" }
-+graviola = { git = "https://github.com/laputa-systems/graviola", rev = "000c6abf156da0b5cd6e56349e9f505b0035dc71" }
++rustls-graviola = { git = "https://github.com/laputa-systems/graviola", rev = "b391de7a67a0dd2b4f3acd42fc51af5f20160f64" }
++graviola = { git = "https://github.com/laputa-systems/graviola", rev = "b391de7a67a0dd2b4f3acd42fc51af5f20160f64" }
  
  [package.metadata.maturin]
  python-source = "rtls"

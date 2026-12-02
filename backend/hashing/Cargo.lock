@@ -95,7 +95,7 @@ dependencies = [
 [[package]]
 name = "graviola"
 version = "0.4.5"
-source = "git+https://github.com/laputa-systems/graviola?rev=000c6abf156da0b5cd6e56349e9f505b0035dc71#000c6abf156da0b5cd6e56349e9f505b0035dc71"
+source = "git+https://github.com/laputa-systems/graviola?rev=b391de7a67a0dd2b4f3acd42fc51af5f20160f64#b391de7a67a0dd2b4f3acd42fc51af5f20160f64"
 dependencies = [
  "cfg-if",
  "getrandom",
@@ -114,8 +114,6 @@ dependencies = [
  "pyo3-ffi",
  "ripemd",
  "scrypt",
- "sha1",
- "sha2",
  "sha3",
  "sm3",
 ]
@@ -237,17 +235,6 @@ dependencies = [
  "pbkdf2",
  "salsa20",
  "sha2",
-]
-
-[[package]]
-name = "sha1"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
-dependencies = [
- "cfg-if",
- "cpufeatures",
- "digest",
 ]
 
 [[package]]

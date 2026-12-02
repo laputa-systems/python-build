@@ -1,7 +1,7 @@
 # Third-party licenses
 
 The extension uses Laputa Graviola for SHA-1 and SHA-2 digests and for
-HMAC and PBKDF2-HMAC with SHA-256, SHA-384 and SHA-512.
+HMAC and PBKDF2-HMAC with every supported SHA-1 and SHA-2 variant.
 It also uses RustCrypto digest, HMAC, PBKDF2 and scrypt crates. The
 Python boundary uses `pyo3-ffi` directly and `pyo3-build-config` for extension
 link arguments; it does not depend on PyO3's runtime or generated wrappers.
@@ -35,7 +35,6 @@ dependency sources include the applicable license texts.
 | `ripemd` | 0.2.0 | MIT OR Apache-2.0 |
 | `salsa20` | 0.11.0 | MIT OR Apache-2.0 |
 | `scrypt` | 0.12.0 | MIT OR Apache-2.0 |
-| `sha1` | 0.11.0 | MIT OR Apache-2.0 |
 | `sha2` | 0.11.1 | MIT OR Apache-2.0 |
 | `sha3` | 0.12.0 | MIT OR Apache-2.0 |
 | `sm3` | 0.5.0 | MIT OR Apache-2.0 |
