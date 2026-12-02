@@ -11,8 +11,10 @@ supplies SHA-512/224, SHA-512/256, RIPEMD-160 and SM3 digest objects,
 the other HMAC and PBKDF2-HMAC variants, and scrypt.
 
 `_hashlib.py` provides the constructor and name interface that `hashlib.py`
-uses. Its `openssl_*` names are compatibility aliases for CPython digest
-constructors. They do not call OpenSSL. The Rust extension is
+uses. Its `openssl_*` names retain CPython’s constructor signatures and
+class-attribute binding behavior. Graviola-backed digest constructors return
+`_hashlib.HASH` objects that callers can update and copy. Direct construction
+and modification of the type raise `TypeError`. The Rust extension is
 `_hashlib_graviola.abi3.so`. It uses a PEP 489 module definition, per-module
 exception and interpreter state, and Rust-only capsules for hash state. Its
 Python API wrappers are created separately inside each interpreter. The Rust

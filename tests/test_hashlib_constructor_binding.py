@@ -14,9 +14,10 @@ import sys
 import unittest
 from pathlib import Path
 from types import ModuleType
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parent.parent
-FACADE = REPO / "backend" / "hashing" / "_hashlib.py"
+FACADE_PATH = REPO / "backend" / "hashing" / "_hashlib.py"
 FIXED_DIGEST_NAMES = (
     "md5",
     "sha1",
@@ -32,14 +33,19 @@ FIXED_DIGEST_NAMES = (
 
 
 def _load_facade() -> ModuleType:
-    if "_hashlib_graviola" not in sys.modules:
-        stub = ModuleType("_hashlib_graviola")
-        stub.UnsupportedDigestmodError = type("UnsupportedDigestmodError", (Exception,), {})
-        sys.modules["_hashlib_graviola"] = stub
-    spec = importlib.util.spec_from_file_location("backend_hashing_hashlib_facade", FACADE)
+    def hash_state_new(name, data):
+        digest = hashlib.new(name, data)
+        return digest, digest.digest_size, digest.block_size
+
+    stub = ModuleType("_hashlib_graviola")
+    stub.UnsupportedDigestmodError = type("UnsupportedDigestmodError", (Exception,), {})
+    stub.hash_state_new = hash_state_new
+    stub.state_digest = lambda state: state.digest()
+    spec = importlib.util.spec_from_file_location("backend_hashing_hashlib_facade", FACADE_PATH)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    with patch.dict(sys.modules, {"_hashlib_graviola": stub}):
+        spec.loader.exec_module(module)
     return module
 
 
