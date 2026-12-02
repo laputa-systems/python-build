@@ -3,6 +3,7 @@ mod python_ffi;
 use blake2::{Blake2b512, Blake2s256};
 use graviola::hashing::{self, Hash, HashContext, hmac::Hmac as GraviolaHmac};
 use graviola::hashing::sha1::Sha1Context;
+use graviola::hashing::sha2::{Sha224Context, Sha512_224Context, Sha512_256Context};
 use hmac::{Hmac, KeyInit, Mac, SimpleHmac};
 use md5::Md5;
 use ripemd::Ripemd160;
@@ -257,11 +258,12 @@ fn digest_metadata(algorithm: &str) -> Option<(usize, usize)> {
 #[derive(Clone)]
 enum ExtraDigestState {
     Sha1(Sha1Context),
+    Sha224(Sha224Context),
     Sha256(<hashing::Sha256 as Hash>::Context),
     Sha384(<hashing::Sha384 as Hash>::Context),
     Sha512(<hashing::Sha512 as Hash>::Context),
-    Sha512_224(Sha512_224),
-    Sha512_256(Sha512_256),
+    Sha512_224(Sha512_224Context),
+    Sha512_256(Sha512_256Context),
     Ripemd160(Ripemd160),
     Sm3(Sm3),
 }
@@ -270,11 +272,12 @@ impl ExtraDigestState {
     fn new(name: &str) -> Option<Self> {
         match name {
             "sha1" => Some(Self::Sha1(Sha1Context::new())),
+            "sha224" => Some(Self::Sha224(Sha224Context::new())),
             "sha256" => Some(Self::Sha256(hashing::Sha256::new())),
             "sha384" => Some(Self::Sha384(hashing::Sha384::new())),
             "sha512" => Some(Self::Sha512(hashing::Sha512::new())),
-            "sha512_224" => Some(Self::Sha512_224(Sha512_224::new())),
-            "sha512_256" => Some(Self::Sha512_256(Sha512_256::new())),
+            "sha512_224" => Some(Self::Sha512_224(Sha512_224Context::new())),
+            "sha512_256" => Some(Self::Sha512_256(Sha512_256Context::new())),
             "ripemd160" => Some(Self::Ripemd160(Ripemd160::new())),
             "sm3" => Some(Self::Sm3(Sm3::new())),
             _ => None,
@@ -284,6 +287,7 @@ impl ExtraDigestState {
     fn update(&mut self, data: &[u8]) {
         match self {
             Self::Sha1(state) => state.update(data),
+            Self::Sha224(state) => state.update(data),
             Self::Sha256(state) => state.update(data),
             Self::Sha384(state) => state.update(data),
             Self::Sha512(state) => state.update(data),
@@ -297,11 +301,12 @@ impl ExtraDigestState {
     fn digest(&self) -> Vec<u8> {
         match self {
             Self::Sha1(state) => state.clone().finish().to_vec(),
+            Self::Sha224(state) => state.clone().finish().to_vec(),
             Self::Sha256(state) => state.clone().finish().as_ref().to_vec(),
             Self::Sha384(state) => state.clone().finish().as_ref().to_vec(),
             Self::Sha512(state) => state.clone().finish().as_ref().to_vec(),
-            Self::Sha512_224(state) => state.clone().finalize().to_vec(),
-            Self::Sha512_256(state) => state.clone().finalize().to_vec(),
+            Self::Sha512_224(state) => state.clone().finish().to_vec(),
+            Self::Sha512_256(state) => state.clone().finish().to_vec(),
             Self::Ripemd160(state) => state.clone().finalize().to_vec(),
             Self::Sm3(state) => state.clone().finalize().to_vec(),
         }

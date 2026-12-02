@@ -31,7 +31,7 @@ Compiled `_ssl` and `_hashlib` are disabled in `Modules/Setup.local`,
 and TLS plus hashing run on the RTLS/rustls-graviola backend built with the
 pinned nightly Rust toolchain. The production RTLS lock pins both
 `rustls-graviola` 0.4.0 and Graviola 0.4.5 to Laputa Graviola revision
-`8b689d275ba52064f25ac4fefb8212bd2d858f39`; the research overlay remains
+`000c6abf156da0b5cd6e56349e9f505b0035dc71`; the research overlay remains
 separate. Rust extensions use the musl dynamic CRT
 (`-crt-static` is mandatory: rustc cannot emit cdylib/proc-macro artifacts
 with a static CRT); no glibc symbols may appear in any payload. Do not claim a

@@ -1,6 +1,7 @@
 # Third-party licenses
 
-The extension uses Laputa Graviola for SHA-256, SHA-384 and SHA-512 HMAC.
+The extension uses Laputa Graviola for SHA-1 and SHA-2 digests and for
+HMAC and PBKDF2-HMAC with SHA-256, SHA-384 and SHA-512.
 It also uses RustCrypto digest, HMAC, PBKDF2 and scrypt crates. The
 Python boundary uses `pyo3-ffi` directly and `pyo3-build-config` for extension
 link arguments; it does not depend on PyO3's runtime or generated wrappers.

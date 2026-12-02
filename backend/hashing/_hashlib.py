@@ -1,7 +1,6 @@
 import _blake2
 import _md5
 import _operator
-import _sha2
 import _sha3
 import inspect
 import warnings
@@ -154,7 +153,7 @@ _constructors = {
     "md5": _md5.md5,
     "md5-sha1": _md5_sha1,
     "sha1": _rust_constructor("sha1"),
-    "sha224": _sha2.sha224,
+    "sha224": _rust_constructor("sha224"),
     "sha256": _rust_constructor("sha256"),
     "sha384": _rust_constructor("sha384"),
     "sha512": _rust_constructor("sha512"),
