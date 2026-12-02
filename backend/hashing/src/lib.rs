@@ -2,6 +2,7 @@ mod python_ffi;
 
 use blake2::{Blake2b512, Blake2s256};
 use graviola::hashing::{self, Hash, HashContext, hmac::Hmac as GraviolaHmac};
+use graviola::hashing::sha1::Sha1Context;
 use hmac::{Hmac, KeyInit, Mac, SimpleHmac};
 use md5::Md5;
 use ripemd::Ripemd160;
@@ -137,16 +138,18 @@ impl HmacState {
 #[derive(Clone)]
 struct Md5Sha1Hmac {
     inner_md5: Md5,
-    inner_sha1: Sha1,
+    inner_sha1: Sha1Context,
     outer_md5: Md5,
-    outer_sha1: Sha1,
+    outer_sha1: Sha1Context,
 }
 
 impl Md5Sha1Hmac {
     fn new(key: &[u8]) -> Self {
         let normalized_key = if key.len() > 64 {
             let md5 = Md5::digest(key);
-            let sha1 = Sha1::digest(key);
+            let mut context = Sha1Context::new();
+            context.update(key);
+            let sha1 = context.finish();
             let mut result = Vec::with_capacity(36);
             result.extend_from_slice(&md5);
             result.extend_from_slice(&sha1);
@@ -166,12 +169,12 @@ impl Md5Sha1Hmac {
         }
         let mut inner_md5 = Md5::new();
         inner_md5.update(inner_pad);
-        let mut inner_sha1 = Sha1::new();
-        inner_sha1.update(inner_pad);
+        let mut inner_sha1 = Sha1Context::new();
+        inner_sha1.update(&inner_pad);
         let mut outer_md5 = Md5::new();
         outer_md5.update(outer_pad);
-        let mut outer_sha1 = Sha1::new();
-        outer_sha1.update(outer_pad);
+        let mut outer_sha1 = Sha1Context::new();
+        outer_sha1.update(&outer_pad);
         Self {
             inner_md5,
             inner_sha1,
@@ -188,14 +191,14 @@ impl Md5Sha1Hmac {
     fn digest(&self) -> [u8; 36] {
         let mut inner_digest = [0u8; 36];
         inner_digest[..16].copy_from_slice(&self.inner_md5.clone().finalize());
-        inner_digest[16..].copy_from_slice(&self.inner_sha1.clone().finalize());
+        inner_digest[16..].copy_from_slice(&self.inner_sha1.clone().finish());
         let mut outer_md5 = self.outer_md5.clone();
         outer_md5.update(inner_digest);
         let mut outer_sha1 = self.outer_sha1.clone();
-        outer_sha1.update(inner_digest);
+        outer_sha1.update(&inner_digest);
         let mut digest = [0u8; 36];
         digest[..16].copy_from_slice(&outer_md5.finalize());
-        digest[16..].copy_from_slice(&outer_sha1.finalize());
+        digest[16..].copy_from_slice(&outer_sha1.finish());
         digest
     }
 }
@@ -253,6 +256,7 @@ fn digest_metadata(algorithm: &str) -> Option<(usize, usize)> {
 
 #[derive(Clone)]
 enum ExtraDigestState {
+    Sha1(Sha1Context),
     Sha256(<hashing::Sha256 as Hash>::Context),
     Sha384(<hashing::Sha384 as Hash>::Context),
     Sha512(<hashing::Sha512 as Hash>::Context),
@@ -265,6 +269,7 @@ enum ExtraDigestState {
 impl ExtraDigestState {
     fn new(name: &str) -> Option<Self> {
         match name {
+            "sha1" => Some(Self::Sha1(Sha1Context::new())),
             "sha256" => Some(Self::Sha256(hashing::Sha256::new())),
             "sha384" => Some(Self::Sha384(hashing::Sha384::new())),
             "sha512" => Some(Self::Sha512(hashing::Sha512::new())),
@@ -278,6 +283,7 @@ impl ExtraDigestState {
 
     fn update(&mut self, data: &[u8]) {
         match self {
+            Self::Sha1(state) => state.update(data),
             Self::Sha256(state) => state.update(data),
             Self::Sha384(state) => state.update(data),
             Self::Sha512(state) => state.update(data),
@@ -290,6 +296,7 @@ impl ExtraDigestState {
 
     fn digest(&self) -> Vec<u8> {
         match self {
+            Self::Sha1(state) => state.clone().finish().to_vec(),
             Self::Sha256(state) => state.clone().finish().as_ref().to_vec(),
             Self::Sha384(state) => state.clone().finish().as_ref().to_vec(),
             Self::Sha512(state) => state.clone().finish().as_ref().to_vec(),

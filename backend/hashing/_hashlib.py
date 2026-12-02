@@ -1,7 +1,6 @@
 import _blake2
 import _md5
 import _operator
-import _sha1
 import _sha2
 import _sha3
 import inspect
@@ -32,7 +31,7 @@ class _MD5SHA1:
     def __init__(self, data=b"", *, usedforsecurity=True):
         usedforsecurity = bool(usedforsecurity)
         self._md5 = _md5.md5(data, usedforsecurity=usedforsecurity)
-        self._sha1 = _sha1.sha1(data, usedforsecurity=usedforsecurity)
+        self._sha1 = openssl_sha1(data, usedforsecurity=usedforsecurity)
 
     def update(self, data):
         self._md5.update(data)
@@ -137,7 +136,7 @@ def _rust_constructor(algorithm):
 _constructors = {
     "md5": _md5.md5,
     "md5-sha1": _md5_sha1,
-    "sha1": _sha1.sha1,
+    "sha1": _rust_constructor("sha1"),
     "sha224": _sha2.sha224,
     "sha256": _rust_constructor("sha256"),
     "sha384": _rust_constructor("sha384"),
