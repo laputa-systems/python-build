@@ -339,8 +339,8 @@ impl HashObject {
 
 #[derive(Clone)]
 pub(crate) enum NativeState {
-    Hash(HashObject),
-    Hmac(HmacObject),
+    Hash(Box<HashObject>),
+    Hmac(Box<HmacObject>),
 }
 
 impl NativeState {

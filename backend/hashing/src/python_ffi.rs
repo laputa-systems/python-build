@@ -399,7 +399,7 @@ unsafe extern "C" fn hash_state_new(module: *mut ffi::PyObject, args: *mut ffi::
         let buffer = Buffer::from_object(tuple_arg(args, 1)?)?;
         hash.update(buffer.as_slice());
         let metadata = (hash.digest_size, hash.block_size);
-        let capsule = OwnedPyObject::new(new_capsule(module, NativeState::Hash(hash))?)?;
+        let capsule = OwnedPyObject::new(new_capsule(module, NativeState::Hash(Box::new(hash)))?)?;
         let digest_size = OwnedPyObject::new(size_object(metadata.0)?)?;
         let block_size = OwnedPyObject::new(size_object(metadata.1)?)?;
         Ok(object_tuple([capsule, digest_size, block_size])?.into_ptr())
@@ -427,7 +427,7 @@ unsafe extern "C" fn hmac_state_new(module: *mut ffi::PyObject, args: *mut ffi::
         };
         let digest_size = hmac.digest_size;
         let block_size = hmac.block_size;
-        let capsule = OwnedPyObject::new(new_capsule(module, NativeState::Hmac(hmac))?)?;
+        let capsule = OwnedPyObject::new(new_capsule(module, NativeState::Hmac(Box::new(hmac)))?)?;
         let digest_size = OwnedPyObject::new(size_object(digest_size)?)?;
         let block_size = OwnedPyObject::new(size_object(block_size)?)?;
         Ok(object_tuple([capsule, digest_size, block_size])?.into_ptr())
