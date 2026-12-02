@@ -24,7 +24,7 @@ not runtime dependencies of the `python-build` tool or registry services.
 | `hybrid-array` | 0.4.15 | MIT OR Apache-2.0 |
 
 `rustls-graviola` and `graviola` are from the Laputa-owned fork at revision
-[`b14d9ac71479157c31c4f7eeb9cb87f541d20c91`](https://github.com/laputa-systems/graviola/tree/b14d9ac71479157c31c4f7eeb9cb87f541d20c91).
+[`49bca6eaeb3475bfacddcc5a0eb598d28c928ffd`](https://github.com/laputa-systems/graviola/tree/49bca6eaeb3475bfacddcc5a0eb598d28c928ffd).
 The fork's root `LICENSE` carries the declared license expression for both
 packages. The lockfile also removes the AWS-LC
 native build dependencies. `r-efi` is recorded by Cargo for `getrandom`'s

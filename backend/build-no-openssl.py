@@ -1119,22 +1119,17 @@ def install_sha3_extension(prefix: Path, run_dir: Path, hashing_source: Path, ta
             flags.extend(("-fstack-protector-strong", "-D_FORTIFY_SOURCE=2"))
         env = toolchain.env({"SOURCE_DATE_EPOCH": "1704067200"})
         module_object = root / "sha3module.o"
-        hacl_object = root / "hacl-sha3.o"
         output = root / installed[0].name
-        for name, command in (
-            ("module", [toolchain.cc, *flags, *includes, "-include", str(hashing_source / "sha3_adapter.h"),
-                        "-c", str(modules / "sha3module.c"), "-o", str(module_object)]),
-            ("hacl", [toolchain.cc, *flags, *includes, "-c", str(modules / "_hacl" / "Hacl_Hash_SHA3.c"),
-                      "-o", str(hacl_object)]),
-        ):
-            run(command, cwd=root, env=env, log=run_dir / "logs" / f"sha3-{name}.log")
+        command = [toolchain.cc, *flags, *includes, "-include", str(hashing_source / "sha3_adapter.h"),
+                   "-c", str(modules / "sha3module.c"), "-o", str(module_object)]
+        run(command, cwd=root, env=env, log=run_dir / "logs" / "sha3-module.log")
         link = [toolchain.cc, *flags]
         if target.is_macos:
             link.extend(("-bundle", "-undefined", "dynamic_lookup", "-Wl,-rpath,@loader_path"))
         else:
             link.extend(("-shared", "-fuse-ld=lld", "-Wl,-z,noexecstack", "-Wl,-z,relro", "-Wl,-z,now",
                          "-Wl,-rpath,$ORIGIN"))
-        link.extend((str(module_object), str(hacl_object), f"-L{dynload}"))
+        link.extend((str(module_object), f"-L{dynload}"))
         link.append(str(provider) if target.is_macos else "-l:_hashlib_graviola.abi3.so")
         link.extend(("-o", str(output)))
         run(link, cwd=root, env=env, log=run_dir / "logs" / "sha3-link.log")

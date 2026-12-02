@@ -8,7 +8,7 @@ MD5-SHA1 combines MD5 with Graviola SHA-1 for hashes, HMAC
 and PBKDF2-HMAC.
 
 CPython supplies MD5, SHAKE and BLAKE2 digests. Its native `_sha3` types retain their
-constructors and methods; their fixed-output state uses Graviola, while SHAKE uses HACL.
+constructors and methods; their SHA-3 and SHAKE state use Graviola.
 RustCrypto
 supplies RIPEMD-160 and SM3 digest objects,
 the other HMAC and PBKDF2-HMAC variants, and scrypt.

@@ -3,7 +3,10 @@ use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::{ptr, slice};
 
-use graviola::hashing::sha3::{Sha3_224Context, Sha3_256Context, Sha3_384Context, Sha3_512Context};
+use graviola::hashing::sha3::{
+    Sha3_224Context, Sha3_256Context, Sha3_384Context, Sha3_512Context,
+    Shake128Context, Shake256Context,
+};
 
 #[derive(Clone)]
 enum State {
@@ -11,6 +14,8 @@ enum State {
     Sha3_256(Sha3_256Context),
     Sha3_384(Sha3_384Context),
     Sha3_512(Sha3_512Context),
+    Shake128(Shake128Context),
+    Shake256(Shake256Context),
 }
 
 impl State {
@@ -20,6 +25,8 @@ impl State {
             Self::Sha3_256(context) => context.update(data),
             Self::Sha3_384(context) => context.update(data),
             Self::Sha3_512(context) => context.update(data),
+            Self::Shake128(context) => context.update(data),
+            Self::Shake256(context) => context.update(data),
         }
     }
 
@@ -29,6 +36,15 @@ impl State {
             Self::Sha3_256(context) => { out[..32].copy_from_slice(&context.clone().finish()); 32 }
             Self::Sha3_384(context) => { out[..48].copy_from_slice(&context.clone().finish()); 48 }
             Self::Sha3_512(context) => { out.copy_from_slice(&context.clone().finish()); 64 }
+            Self::Shake128(_) | Self::Shake256(_) => unreachable!(),
+        }
+    }
+
+    fn squeeze(&self, out: &mut [u8]) {
+        match self {
+            Self::Shake128(context) => context.clone().into_reader().read(out),
+            Self::Shake256(context) => context.clone().into_reader().read(out),
+            _ => unreachable!(),
         }
     }
 }
@@ -55,6 +71,19 @@ pub extern "C" fn python_graviola_sha3_new(bits: u32) -> *mut c_void {
             256 => State::Sha3_256(Sha3_256Context::new()),
             384 => State::Sha3_384(Sha3_384Context::new()),
             512 => State::Sha3_512(Sha3_512Context::new()),
+            _ => return ptr::null_mut(),
+        };
+        allocate(state)
+    })
+}
+
+/// Create a SHAKE state, returning null for an unsupported size or allocation failure.
+#[unsafe(no_mangle)]
+pub extern "C" fn python_graviola_shake_new(bits: u32) -> *mut c_void {
+    ffi(|| {
+        let state = match bits {
+            128 => State::Shake128(Shake128Context::new()),
+            256 => State::Shake256(Shake256Context::new()),
             _ => return ptr::null_mut(),
         };
         allocate(state)
@@ -114,6 +143,21 @@ pub unsafe extern "C" fn python_graviola_sha3_digest(state: *const c_void, out: 
     });
 }
 
+/// # Safety
+/// `state` must be a live SHAKE state with no concurrent mutation. `out` must be writable
+/// for `len` bytes and disjoint from state; `len` must not exceed `isize::MAX`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn python_graviola_shake_squeeze(state: *const c_void, out: *mut u8, len: usize) {
+    ffi(|| {
+        let output = if len == 0 { &mut [] } else {
+            // SAFETY: The caller provides writable space for the requested output length.
+            unsafe { slice::from_raw_parts_mut(out, len) }
+        };
+        // SAFETY: The caller guarantees that state is live and not being mutated.
+        unsafe { &*state.cast::<State>() }.squeeze(output);
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,5 +186,33 @@ mod tests {
             }
         }
         assert!(python_graviola_sha3_new(0).is_null());
+    }
+
+    #[test]
+    fn shake_squeeze_is_repeatable_and_copies_are_independent() {
+        for bits in [128, 256] {
+            let original = python_graviola_shake_new(bits);
+            assert!(!original.is_null());
+            // SAFETY: Both handles are live and exclusively owned, and the buffers are valid.
+            unsafe {
+                python_graviola_sha3_update(original, b"abc".as_ptr(), 3);
+                let copy = python_graviola_sha3_copy(original);
+                assert!(!copy.is_null());
+                let mut first = [0; 337];
+                let mut repeated = [0; 337];
+                python_graviola_shake_squeeze(original, ptr::null_mut(), 0);
+                python_graviola_shake_squeeze(original, first.as_mut_ptr(), first.len());
+                python_graviola_shake_squeeze(original, repeated.as_mut_ptr(), repeated.len());
+                assert_eq!(first, repeated);
+                python_graviola_sha3_update(copy, b"!".as_ptr(), 1);
+                python_graviola_shake_squeeze(copy, repeated.as_mut_ptr(), repeated.len());
+                assert_ne!(first, repeated);
+                python_graviola_shake_squeeze(original, repeated.as_mut_ptr(), repeated.len());
+                assert_eq!(first, repeated);
+                python_graviola_sha3_free(copy);
+                python_graviola_sha3_free(original);
+            }
+        }
+        assert!(python_graviola_shake_new(0).is_null());
     }
 }

@@ -205,7 +205,7 @@ provide a production-ready OpenSSL replacement for CPython 3.15.1.
 provides a Python-level `ssl` adapter over rustls. The experiment vendors its
 2026.10.3 tag at commit `302423b49e494863d07630d50b15a9488ec85ef7` under
 `backend/vendor/rtls/` and replaces the native AWS-LC provider with
-[`rustls-graviola` 0.4.0](https://github.com/laputa-systems/graviola/tree/b14d9ac71479157c31c4f7eeb9cb87f541d20c91/rustls-graviola),
+[`rustls-graviola` 0.4.0](https://github.com/laputa-systems/graviola/tree/49bca6eaeb3475bfacddcc5a0eb598d28c928ffd/rustls-graviola),
 which uses Graviola 0.4.5 from the same pinned Laputa fork revision. The
 dependency changes, Rust adapter changes, and complete lockfile update are in
 [`rtls-graviola.patch`](rtls-graviola.patch); the PyO3 0.30.1 manifest and ABI
@@ -368,7 +368,7 @@ locked Alpine toolchains and the approved product CPU floors. Check static
 linking, runtime assumptions, architecture requirements, and unexpected
 dynamic dependencies.
 
-Graviola's [compatibility table](https://github.com/laputa-systems/graviola/blob/b14d9ac71479157c31c4f7eeb9cb87f541d20c91/COMPATIBILITY.md)
+Graviola's [compatibility table](https://github.com/laputa-systems/graviola/blob/49bca6eaeb3475bfacddcc5a0eb598d28c928ffd/COMPATIBILITY.md)
 lists Broadwell as its x86-64 floor. That is a candidate constraint for a
 future build, not a reason to change the product baseline today.
 
