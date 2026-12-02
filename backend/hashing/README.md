@@ -1,9 +1,9 @@
 # OpenSSL-free hashlib backend
 
 This experiment replaces CPython's `_hashlib` module on native Apple Silicon
-macOS. The Python facade keeps the standard digest objects from `_md5`,
-`_sha1`, `_sha2`, `_sha3`, and `_blake2`. The Rust extension uses the pinned Laputa Graviola fork for HMAC-SHA-256,
-HMAC-SHA-384 and HMAC-SHA-512. The remaining HMAC algorithms, PBKDF2
+macOS. The Rust extension uses the pinned Laputa Graviola fork for SHA-256,
+SHA-384 and SHA-512 digest objects and their HMAC variants. The Python facade
+uses CPython for MD5, SHA-1, SHA-224, SHA-3, SHAKE and BLAKE2. The remaining HMAC algorithms, PBKDF2
 and scrypt use RustCrypto. It supplies digest objects for
 `sha512_224`, `sha512_256`, `ripemd160`, and `sm3`; the facade composes
 `md5-sha1` from CPython's `_md5` and `_sha1` builtins.

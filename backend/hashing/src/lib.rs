@@ -1,7 +1,7 @@
 mod python_ffi;
 
 use blake2::{Blake2b512, Blake2s256};
-use graviola::hashing::{self, hmac::Hmac as GraviolaHmac};
+use graviola::hashing::{self, Hash, HashContext, hmac::Hmac as GraviolaHmac};
 use hmac::{Hmac, KeyInit, Mac, SimpleHmac};
 use md5::Md5;
 use ripemd::Ripemd160;
@@ -210,7 +210,7 @@ pub(crate) struct HmacObject {
 impl HmacObject {
     pub(crate) fn new(algorithm: &'static str, key: &[u8]) -> Result<Self, BackendError> {
         let state = HmacState::new(algorithm, key)?;
-        let (digest_size, block_size) = hmac_metadata(algorithm)
+        let (digest_size, block_size) = digest_metadata(algorithm)
             .ok_or_else(|| BackendError::UnsupportedDigest(algorithm.to_owned()))?;
         Ok(Self {
             state,
@@ -228,7 +228,7 @@ impl HmacObject {
     }
 }
 
-fn hmac_metadata(algorithm: &str) -> Option<(usize, usize)> {
+fn digest_metadata(algorithm: &str) -> Option<(usize, usize)> {
     match algorithm {
         "blake2b" => Some((64, 128)),
         "blake2s" => Some((32, 64)),
@@ -253,6 +253,9 @@ fn hmac_metadata(algorithm: &str) -> Option<(usize, usize)> {
 
 #[derive(Clone)]
 enum ExtraDigestState {
+    Sha256(<hashing::Sha256 as Hash>::Context),
+    Sha384(<hashing::Sha384 as Hash>::Context),
+    Sha512(<hashing::Sha512 as Hash>::Context),
     Sha512_224(Sha512_224),
     Sha512_256(Sha512_256),
     Ripemd160(Ripemd160),
@@ -262,6 +265,9 @@ enum ExtraDigestState {
 impl ExtraDigestState {
     fn new(name: &str) -> Option<Self> {
         match name {
+            "sha256" => Some(Self::Sha256(hashing::Sha256::new())),
+            "sha384" => Some(Self::Sha384(hashing::Sha384::new())),
+            "sha512" => Some(Self::Sha512(hashing::Sha512::new())),
             "sha512_224" => Some(Self::Sha512_224(Sha512_224::new())),
             "sha512_256" => Some(Self::Sha512_256(Sha512_256::new())),
             "ripemd160" => Some(Self::Ripemd160(Ripemd160::new())),
@@ -272,6 +278,9 @@ impl ExtraDigestState {
 
     fn update(&mut self, data: &[u8]) {
         match self {
+            Self::Sha256(state) => state.update(data),
+            Self::Sha384(state) => state.update(data),
+            Self::Sha512(state) => state.update(data),
             Self::Sha512_224(state) => state.update(data),
             Self::Sha512_256(state) => state.update(data),
             Self::Ripemd160(state) => state.update(data),
@@ -281,6 +290,9 @@ impl ExtraDigestState {
 
     fn digest(&self) -> Vec<u8> {
         match self {
+            Self::Sha256(state) => state.clone().finish().as_ref().to_vec(),
+            Self::Sha384(state) => state.clone().finish().as_ref().to_vec(),
+            Self::Sha512(state) => state.clone().finish().as_ref().to_vec(),
             Self::Sha512_224(state) => state.clone().finalize().to_vec(),
             Self::Sha512_256(state) => state.clone().finalize().to_vec(),
             Self::Ripemd160(state) => state.clone().finalize().to_vec(),
@@ -297,16 +309,11 @@ pub(crate) struct HashObject {
 }
 
 impl HashObject {
-    pub(crate) fn new(algorithm: &'static str) -> Result<Self, BackendError> {
+    pub(crate) fn new(algorithm: &str) -> Result<Self, BackendError> {
         let state = ExtraDigestState::new(algorithm)
             .ok_or_else(|| BackendError::UnsupportedDigest(algorithm.to_owned()))?;
-        let (digest_size, block_size) = match algorithm {
-            "sha512_224" => (28, 128),
-            "sha512_256" => (32, 128),
-            "ripemd160" => (20, 64),
-            "sm3" => (32, 64),
-            _ => return Err(BackendError::UnsupportedDigest(algorithm.to_owned())),
-        };
+        let (digest_size, block_size) = digest_metadata(algorithm)
+            .ok_or_else(|| BackendError::UnsupportedDigest(algorithm.to_owned()))?;
         Ok(Self {
             state,
             digest_size,
@@ -361,13 +368,7 @@ pub(crate) fn normalize_digest_name(name: &str) -> String {
 }
 
 pub(crate) fn new_hash(name: &str) -> Result<HashObject, BackendError> {
-    match normalize_digest_name(name).as_str() {
-        "sha512_224" => HashObject::new("sha512_224"),
-        "sha512_256" => HashObject::new("sha512_256"),
-        "ripemd160" => HashObject::new("ripemd160"),
-        "sm3" => HashObject::new("sm3"),
-        _ => Err(BackendError::UnsupportedDigest(name.to_owned())),
-    }
+    HashObject::new(&normalize_digest_name(name))
 }
 
 pub(crate) fn new_hmac(name: &str, key: &[u8]) -> Result<HmacObject, BackendError> {
