@@ -12,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 from dataclasses import replace
 from pathlib import Path
@@ -46,11 +47,14 @@ HASHING_SOURCE_FILES = (
     "build.rs",
     "compare-reference.py",
     "run-tests.sh",
+    "sha3_adapter.h",
     "src/lib.rs",
     "src/python_ffi.rs",
+    "src/sha3_ffi.rs",
     "testdrivers/allocation_failures.py",
     "testdrivers/combined_tls.py",
     "testdrivers/public_attributes.py",
+    "testdrivers/sha3_native.py",
     "testdrivers/subinterpreters.py",
     "testdrivers/subinterpreter_worker.py",
 )
@@ -1073,6 +1077,98 @@ def build_rust_extension(
     return extension
 
 
+def install_sha3_extension(prefix: Path, run_dir: Path, hashing_source: Path, target, toolchain) -> None:
+    from buildsys.inputs import Cache, locked_inputs
+    from buildsys.product import PRODUCT
+    from buildsys.recipes import run
+
+    dynload = PRODUCT.stdlib(prefix) / "lib-dynload"
+    installed = list(dynload.glob("_sha3.*.so"))
+    if len(installed) != 1:
+        raise BuildError(f"expected one shared _sha3 extension, found {installed}")
+    pins = {item.name: item for item in locked_inputs(REPO / "sources.lock.json")}
+    archive = Cache(repository_common_root() / ".cache").require(pins["cpython"])
+    provider = dynload / "_hashlib_graviola.abi3.so"
+    if not provider.is_file():
+        raise BuildError(f"missing Graviola hashing extension: {provider}")
+    with tempfile.TemporaryDirectory(prefix="sha3-module-", dir=run_dir / "tmp") as temporary:
+        root = Path(temporary)
+        with tarfile.open(archive, "r:xz") as source:
+            prefix_name = f"Python-{PRODUCT.version_string}/Modules/"
+            exact = {prefix_name + name for name in ("sha3module.c", "hashlib.h", "clinic/sha3module.c.h")}
+            members = [item for item in source if item.name in exact or item.name.startswith(prefix_name + "_hacl/")]
+            if not exact.issubset({item.name for item in members}):
+                raise BuildError("locked CPython archive lacks SHA3 module sources")
+            source.extractall(root, members=members, filter="data")
+        modules = root / f"Python-{PRODUCT.version_string}" / "Modules"
+        headers = PRODUCT.headers(prefix)
+        includes = [
+            f"-I{headers}",
+            f"-I{headers / 'internal'}",
+            f"-I{modules}", f"-I{modules / '_hacl'}", f"-I{modules / '_hacl' / 'include'}",
+        ]
+        flags = [
+            "-O3", "-fPIC", "-DNDEBUG", target.cpu_baseline_cflag, "-D_BSD_SOURCE", "-D_DEFAULT_SOURCE",
+            f"-ffile-prefix-map={root}=/cpython-sha3",
+            f"-ffile-prefix-map={hashing_source}=/python-build-hashing",
+            f"-ffile-prefix-map={prefix}=/python-prefix",
+        ]
+        if target.is_macos:
+            flags.append(f"-mmacosx-version-min={target.deployment_target}")
+        else:
+            flags.extend(("-fstack-protector-strong", "-D_FORTIFY_SOURCE=2"))
+        env = toolchain.env({"SOURCE_DATE_EPOCH": "1704067200"})
+        module_object = root / "sha3module.o"
+        hacl_object = root / "hacl-sha3.o"
+        output = root / installed[0].name
+        for name, command in (
+            ("module", [toolchain.cc, *flags, *includes, "-include", str(hashing_source / "sha3_adapter.h"),
+                        "-c", str(modules / "sha3module.c"), "-o", str(module_object)]),
+            ("hacl", [toolchain.cc, *flags, *includes, "-c", str(modules / "_hacl" / "Hacl_Hash_SHA3.c"),
+                      "-o", str(hacl_object)]),
+        ):
+            run(command, cwd=root, env=env, log=run_dir / "logs" / f"sha3-{name}.log")
+        link = [toolchain.cc, *flags]
+        if target.is_macos:
+            link.extend(("-bundle", "-undefined", "dynamic_lookup", "-Wl,-rpath,@loader_path"))
+        else:
+            link.extend(("-shared", "-fuse-ld=lld", "-Wl,-z,noexecstack", "-Wl,-z,relro", "-Wl,-z,now",
+                         "-Wl,-rpath,$ORIGIN"))
+        link.extend((str(module_object), str(hacl_object), f"-L{dynload}"))
+        link.append(str(provider) if target.is_macos else "-l:_hashlib_graviola.abi3.so")
+        link.extend(("-o", str(output)))
+        run(link, cwd=root, env=env, log=run_dir / "logs" / "sha3-link.log")
+        os.symlink(provider, root / provider.name)
+        probe = (
+            "import importlib.util,sys; "
+            "s=importlib.util.spec_from_file_location('_sha3',sys.argv[1]); "
+            "m=importlib.util.module_from_spec(s); s.loader.exec_module(m); "
+            "assert m.sha3_256(b'abc').hexdigest()=="
+            "'3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532'; "
+            "assert m.shake_128(b'abc').hexdigest(4)=='5881092d'"
+        )
+        check_env = {"HOME": str(run_dir / "home"), "TMPDIR": str(run_dir / "tmp")}
+        if not target.is_macos:
+            check_env["LD_LIBRARY_PATH"] = str(prefix / "lib")
+        checked = subprocess.run([str(PRODUCT.interpreter(prefix)), "-I", "-S", "-c", probe, str(output)],
+                                 cwd=root, env=check_env, capture_output=True, text=True, timeout=30, check=False)
+        if checked.returncode:
+            raise BuildError(f"replacement _sha3 failed import check ({checked.returncode}): {checked.stderr}")
+        os.replace(output, installed[0])
+        contract = (
+            "import _sha3,os,runpy,sys; "
+            "assert os.path.samefile(_sha3.__file__,sys.argv[1]); "
+            "runpy.run_path(sys.argv[2],run_name='__main__')"
+        )
+        checked = subprocess.run(
+            [str(PRODUCT.interpreter(prefix)), "-I", "-S", "-c", contract, str(installed[0]),
+             str(hashing_source / "testdrivers" / "sha3_native.py")],
+            cwd=root, env=check_env, capture_output=True, text=True, timeout=30, check=False,
+        )
+        if checked.returncode:
+            raise BuildError(f"installed _sha3 failed its native contract ({checked.returncode}): {checked.stderr}")
+
+
 def install_adapters(
     prefix: Path,
     run_dir: Path,
@@ -1168,6 +1264,7 @@ def install_adapters(
         hashing_extension,
         dynload / "_hashlib_graviola.abi3.so",
     )
+    install_sha3_extension(prefix, run_dir, hashing_source, target, toolchain)
     shutil.copyfile(
         REPO / "backend" / "ssl_facade.py",
         stdlib / "ssl.py",
@@ -1193,7 +1290,8 @@ def relocate_candidate(
 ) -> Path:
     if platform.system() == "Linux":
         from buildsys.package import copy_product_tree
-        from buildsys.relocate import relocate
+        from buildsys.product import PRODUCT
+        from buildsys.relocate import relocate, set_relative_rpath
 
         relocate(
             prefix, run_dir / "private", configure_prefix=str(prefix),
@@ -1204,6 +1302,10 @@ def relocate_candidate(
                 "clang", "clang++", "llvm-ar", "llvm-ranlib", "ld.lld", "llvm-nm", "llvm-strip", "make",
             )),
         )
+        sha3_modules = list((PRODUCT.stdlib(prefix) / "lib-dynload").glob("_sha3.*.so"))
+        if len(sha3_modules) != 1:
+            raise BuildError(f"expected one shared _sha3 extension, found {sha3_modules}")
+        set_relative_rpath(sha3_modules[0], sha3_modules[0].parent)
         relocated = run_dir / "relocated prefix"
         if relocated.exists():
             raise BuildError(f"refusing to replace relocated candidate: {relocated}")
@@ -1383,13 +1485,15 @@ def verify_overlay_prefix(prefix: Path, run_dir: Path, target) -> None:
             "-S",
             "-B",
             "-c",
-            ("import hashlib, importlib.util, ssl, sys, _hashlib, _ssl; "
+            ("import hashlib, importlib.util, ssl, sys, _hashlib, _sha3, _ssl; "
             f"assert sys.prefix == {str(prefix)!r}; "
             "assert _ssl.__file__.endswith('_ssl.py'); "
             "assert _ssl._RUSTLS_BACKEND is True; "
             "assert _hashlib.__file__.endswith('_hashlib.py'); "
             "assert importlib.util.find_spec('_hashlib_graviola') is not None; "
-            "assert ssl.SSLContext; assert hashlib.sha256(b'candidate').digest()"),
+            "assert ssl.SSLContext; assert hashlib.sha256(b'candidate').digest(); "
+            "assert _sha3.sha3_256(b'abc').hexdigest() == "
+            "'3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532'"),
         ],
         cwd=run_dir,
         env={"HOME": str(run_dir / "home"), "TMPDIR": str(run_dir / "tmp")},
@@ -1446,12 +1550,14 @@ def verify_linux_overlay(prefix: Path, run_dir: Path, target) -> None:
             raise BuildError(f"candidate contains a nonrelative loader path: {image}")
     result = subprocess.run(
         [str(PRODUCT.interpreter(prefix)), "-I", "-S", "-B", "-c",
-         ("import _ssl, _hashlib, ssl, hashlib, sys; "
+         ("import _ssl, _hashlib, _sha3, ssl, hashlib, sys; "
          f"assert sys.prefix == {str(prefix)!r}; "
          "assert _ssl.__file__.endswith('_ssl.py') and _ssl._RUSTLS_BACKEND; "
          "assert _hashlib.__file__.endswith('_hashlib.py'); "
          "assert ssl.OPENSSL_VERSION.startswith('Rustls '); "
-         "assert hashlib.sha256(b'abc').hexdigest() == 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'")],
+         "assert hashlib.sha256(b'abc').hexdigest() == 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'; "
+         "assert _sha3.sha3_256(b'abc').hexdigest() == "
+         "'3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532'")],
         cwd=run_dir, capture_output=True, text=True, timeout=30,
         env={"HOME": str(run_dir / "home"), "TMPDIR": str(run_dir / "tmp")},
         check=False,

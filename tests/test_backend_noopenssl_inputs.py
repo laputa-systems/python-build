@@ -80,6 +80,20 @@ class RtlsSourceSnapshotTests(unittest.TestCase):
             DRIVER.verify_rtls_source_snapshot(self.run_dir)
 
 
+class Sha3OverlayTests(unittest.TestCase):
+    def test_rejects_a_base_without_one_shared_sha3_module(self):
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as temporary:
+            root = Path(temporary)
+            dynload = root / "lib/python3.15/lib-dynload"
+            dynload.mkdir(parents=True)
+            for count in (0, 2):
+                with self.subTest(module_count=count):
+                    for index in range(count):
+                        (dynload / f"_sha3.{index}.so").touch()
+                    with self.assertRaisesRegex(DRIVER.BuildError, "expected one shared _sha3 extension"):
+                        DRIVER.install_sha3_extension(root, root, root, None, None)
+
+
 class RustLinkHardeningTests(unittest.TestCase):
     def test_linux_extensions_request_relro_and_eager_binding(self):
         from buildsys.targets import TARGETS

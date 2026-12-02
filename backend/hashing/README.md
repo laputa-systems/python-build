@@ -1,13 +1,15 @@
 # OpenSSL-free hashlib backend
 
 The Python facade and Rust extension implement CPython's `_hashlib` module.
-The pinned Laputa Graviola fork supplies streaming SHA-1 and SHA-2 digests.
+The pinned Laputa Graviola fork supplies streaming SHA-1, SHA-2 and fixed-output SHA-3 digests.
 It also supplies HMAC and PBKDF2-HMAC for all supported SHA-1, SHA-2 and
 fixed-output SHA-3 variants.
 MD5-SHA1 combines MD5 with Graviola SHA-1 for hashes, HMAC
 and PBKDF2-HMAC.
 
-CPython supplies MD5, SHA-3, SHAKE and BLAKE2 digests. RustCrypto
+CPython supplies MD5, SHAKE and BLAKE2 digests. Its native `_sha3` types retain their
+constructors and methods; their fixed-output state uses Graviola, while SHAKE uses HACL.
+RustCrypto
 supplies RIPEMD-160 and SM3 digest objects,
 the other HMAC and PBKDF2-HMAC variants, and scrypt.
 
@@ -20,7 +22,8 @@ and modification of the type raise `TypeError`. The Rust extension is
 exception and interpreter state, and Rust-only capsules for hash state. Its
 Python API wrappers are created separately inside each interpreter. The Rust
 binding uses `pyo3-ffi` directly; it does not use PyO3's global module cache,
-generated function wrappers, or Python object types.
+generated function wrappers, or Python object types. The rebuilt `_sha3` extension
+links to the same provider through a private C interface.
 
 The replacement has no FIPS mode; `get_fips_mode()` therefore returns `0`.
 

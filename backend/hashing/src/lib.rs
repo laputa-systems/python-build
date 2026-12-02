@@ -1,4 +1,5 @@
 mod python_ffi;
+mod sha3_ffi;
 
 use blake2::{Blake2b512, Blake2s256};
 use graviola::hashing::{self, Hash, HashContext, hmac::Hmac as GraviolaHmac};
