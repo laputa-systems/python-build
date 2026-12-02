@@ -1,7 +1,7 @@
 # Third-party licenses
 
-The extension uses Laputa Graviola for SHA-1 and SHA-2 digests and for
-HMAC and PBKDF2-HMAC with every supported SHA-1 and SHA-2 variant.
+The extension uses Laputa Graviola for SHA-1 and SHA-2 digests and for HMAC and
+PBKDF2-HMAC with every supported SHA-1, SHA-2 and fixed-output SHA-3 variant.
 It also uses RustCrypto digest, HMAC, PBKDF2 and scrypt crates. The
 Python boundary uses `pyo3-ffi` directly and `pyo3-build-config` for extension
 link arguments; it does not depend on PyO3's runtime or generated wrappers.
@@ -25,7 +25,6 @@ dependency sources include the applicable license texts.
 | `hmac` | 0.13.0 | MIT OR Apache-2.0 |
 | `hybrid-array` | 0.4.15 | MIT OR Apache-2.0 |
 | `inout` | 0.2.5 | MIT OR Apache-2.0 |
-| `keccak` | 0.2.2 | Apache-2.0 OR MIT |
 | `libc` | 0.2.191 | MIT OR Apache-2.0 |
 | `md-5` | 0.11.0 | MIT OR Apache-2.0 |
 | `pbkdf2` | 0.13.0 | MIT OR Apache-2.0 |
@@ -36,8 +35,6 @@ dependency sources include the applicable license texts.
 | `salsa20` | 0.11.0 | MIT OR Apache-2.0 |
 | `scrypt` | 0.12.0 | MIT OR Apache-2.0 |
 | `sha2` | 0.11.1 | MIT OR Apache-2.0 |
-| `sha3` | 0.12.0 | MIT OR Apache-2.0 |
 | `sm3` | 0.5.0 | MIT OR Apache-2.0 |
-| `sponge-cursor` | 0.1.0 | MIT OR Apache-2.0 |
 | `target-lexicon` | 0.13.5 | Apache-2.0 WITH LLVM-exception |
 | `typenum` | 1.20.1 | MIT OR Apache-2.0 |

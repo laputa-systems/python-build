@@ -2,14 +2,16 @@ mod python_ffi;
 
 use blake2::{Blake2b512, Blake2s256};
 use graviola::hashing::{self, Hash, HashContext, hmac::Hmac as GraviolaHmac};
-use graviola::hashing::hmac::{HmacSha1, HmacSha224, HmacSha512_224, HmacSha512_256};
+use graviola::hashing::hmac::{
+    HmacSha1, HmacSha224, HmacSha512_224, HmacSha512_256,
+    HmacSha3_224, HmacSha3_256, HmacSha3_384, HmacSha3_512,
+};
 use graviola::hashing::sha1::Sha1Context;
 use graviola::hashing::sha2::{Sha224Context, Sha512_224Context, Sha512_256Context};
 use hmac::{Hmac, KeyInit, Mac, SimpleHmac};
 use md5::Md5;
 use ripemd::Ripemd160;
 use hmac::digest::Digest;
-use sha3::{Sha3_224, Sha3_256, Sha3_384, Sha3_512};
 use sm3::Sm3;
 
 #[derive(Debug)]
@@ -32,10 +34,10 @@ enum HmacState {
     Sha512(GraviolaHmac<hashing::Sha512>),
     Sha512_224(HmacSha512_224),
     Sha512_256(HmacSha512_256),
-    Sha3_224(SimpleHmac<Sha3_224>),
-    Sha3_256(SimpleHmac<Sha3_256>),
-    Sha3_384(SimpleHmac<Sha3_384>),
-    Sha3_512(SimpleHmac<Sha3_512>),
+    Sha3_224(HmacSha3_224),
+    Sha3_256(HmacSha3_256),
+    Sha3_384(HmacSha3_384),
+    Sha3_512(HmacSha3_512),
     Ripemd160(Hmac<Ripemd160>),
     Sm3(Hmac<Sm3>),
 }
@@ -61,18 +63,10 @@ impl HmacState {
             "sha512" => Ok(Self::Sha512(GraviolaHmac::new(key))),
             "sha512_224" => Ok(Self::Sha512_224(HmacSha512_224::new(key))),
             "sha512_256" => Ok(Self::Sha512_256(HmacSha512_256::new(key))),
-            "sha3_224" => SimpleHmac::<Sha3_224>::new_from_slice(key)
-                .map(Self::Sha3_224)
-                .map_err(invalid_length),
-            "sha3_256" => SimpleHmac::<Sha3_256>::new_from_slice(key)
-                .map(Self::Sha3_256)
-                .map_err(invalid_length),
-            "sha3_384" => SimpleHmac::<Sha3_384>::new_from_slice(key)
-                .map(Self::Sha3_384)
-                .map_err(invalid_length),
-            "sha3_512" => SimpleHmac::<Sha3_512>::new_from_slice(key)
-                .map(Self::Sha3_512)
-                .map_err(invalid_length),
+            "sha3_224" => Ok(Self::Sha3_224(HmacSha3_224::new(key))),
+            "sha3_256" => Ok(Self::Sha3_256(HmacSha3_256::new(key))),
+            "sha3_384" => Ok(Self::Sha3_384(HmacSha3_384::new(key))),
+            "sha3_512" => Ok(Self::Sha3_512(HmacSha3_512::new(key))),
             "ripemd160" => Hmac::<Ripemd160>::new_from_slice(key)
                 .map(Self::Ripemd160)
                 .map_err(invalid_length),
@@ -118,10 +112,10 @@ impl HmacState {
             Self::Sha512(mac) => mac.clone().finish().as_ref().to_vec(),
             Self::Sha512_224(mac) => mac.clone().finish().to_vec(),
             Self::Sha512_256(mac) => mac.clone().finish().to_vec(),
-            Self::Sha3_224(mac) => mac.clone().finalize().into_bytes().to_vec(),
-            Self::Sha3_256(mac) => mac.clone().finalize().into_bytes().to_vec(),
-            Self::Sha3_384(mac) => mac.clone().finalize().into_bytes().to_vec(),
-            Self::Sha3_512(mac) => mac.clone().finalize().into_bytes().to_vec(),
+            Self::Sha3_224(mac) => mac.clone().finish().to_vec(),
+            Self::Sha3_256(mac) => mac.clone().finish().to_vec(),
+            Self::Sha3_384(mac) => mac.clone().finish().to_vec(),
+            Self::Sha3_512(mac) => mac.clone().finish().to_vec(),
             Self::Ripemd160(mac) => mac.clone().finalize().into_bytes().to_vec(),
             Self::Sm3(mac) => mac.clone().finalize().into_bytes().to_vec(),
         }
@@ -426,10 +420,6 @@ macro_rules! pbkdf2_simple {
 
 pbkdf2_simple!(pbkdf2_blake2b, Blake2b512);
 pbkdf2_simple!(pbkdf2_blake2s, Blake2s256);
-pbkdf2_simple!(pbkdf2_sha3_224, Sha3_224);
-pbkdf2_simple!(pbkdf2_sha3_256, Sha3_256);
-pbkdf2_simple!(pbkdf2_sha3_384, Sha3_384);
-pbkdf2_simple!(pbkdf2_sha3_512, Sha3_512);
 
 fn derive_pbkdf2_blocks<T: AsRef<[u8]>>(
     salt: &[u8],
@@ -511,10 +501,10 @@ pub(crate) fn pbkdf2_parameters(
         "sha512" => graviola_pbkdf2!(GraviolaHmac<hashing::Sha512>, 64),
         "sha512_224" => graviola_pbkdf2!(HmacSha512_224, 28),
         "sha512_256" => graviola_pbkdf2!(HmacSha512_256, 32),
-        "sha3_224" => (28, pbkdf2_sha3_224),
-        "sha3_256" => (32, pbkdf2_sha3_256),
-        "sha3_384" => (48, pbkdf2_sha3_384),
-        "sha3_512" => (64, pbkdf2_sha3_512),
+        "sha3_224" => graviola_pbkdf2!(HmacSha3_224, 28),
+        "sha3_256" => graviola_pbkdf2!(HmacSha3_256, 32),
+        "sha3_384" => graviola_pbkdf2!(HmacSha3_384, 48),
+        "sha3_512" => graviola_pbkdf2!(HmacSha3_512, 64),
         "ripemd160" => (20, pbkdf2_for::<Ripemd160>),
         "sm3" => (32, pbkdf2_for::<Sm3>),
         "shake_128" | "shake_256" => {
