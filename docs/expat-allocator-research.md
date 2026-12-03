@@ -64,3 +64,29 @@ uses a non-resumable stop, which is distinct from that suspension test.
 These are sampled observations, not a complete Python compatibility suite or
 CMake qualification. The original candidate remains unable to load the actual
 extension. Other allocator ownership and platform gaps above remain open.
+
+## Alternate donor comparison
+
+The other candidate is `chemicalpeace/expat-parity` commit
+`ba46312c72485ad706c6fb65f08f3965165acd58`. Its C API copies all 16 bytes
+from `XML_SetHashSalt16Bytes` into the parser's SipHash key. The parser's
+hash tables use that key. The function rejects null inputs and a busy parser.
+This is closer to the reference than the `expat-rs` shim, whose existing
+`XML_SetHashSalt` ignores its argument and whose independently initialized Rust
+maps have no way to receive the caller's salt. A correct 16-byte API in that
+donor requires wiring the key through its table and parser ownership, including
+external entities and parser state. A no-op or narrower salt cannot establish
+that contract.
+
+On the same Linux x86-64 musl runtime, the actual CPython extension linked
+against the retained `expat-parity` static archive imported without a shim.
+All 57 XML symbols used by that extension were present. The same sampled
+Python and suspension probes matched Expat 2.8.1, including callback input
+context and resumable stop. A native salt API probe also matched the reference
+for null arguments, before parsing, while busy, and after parsing completed.
+This probe checks return values, while the source inspection establishes where
+the key is used. The donor reported `expat_2.10.0` as its version.
+The PyMem-backed buffer canary still failed with exit 20 because
+`XML_GetBuffer` returned storage outside the supplied allocator. The sampled
+extension results do not establish allocator safety or complete Python and
+CMake compatibility.

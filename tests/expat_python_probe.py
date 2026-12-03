@@ -68,11 +68,15 @@ def main() -> int:
         baseline = run([str(python), str(fixtures / "expat-python-probe.py")], env=environment)
         if baseline.returncode:
             raise RuntimeError(f"reference probe failed: {baseline.stderr}")
-        shim = root / "hash-salt.o"
-        build([*compiler, "-fPIC", "-I", str(paths["EXPAT_INCLUDE_DIR"]), "-c",
-               str(fixtures / "expat-hash-salt-probe.c"), "-o", str(shim)])
-        build([*compiler, "-shared", str(obj), str(shim), str(paths["EXPAT_LIBRARY"]),
-               *link_args, "-o", str(module)])
+        used_shim = initial.returncode != 0
+        if used_shim:
+            if "XML_SetHashSalt16Bytes" not in initial.stderr:
+                raise RuntimeError(f"candidate import failed for another reason: {initial.stderr}")
+            shim = root / "hash-salt.o"
+            build([*compiler, "-fPIC", "-I", str(paths["EXPAT_INCLUDE_DIR"]), "-c",
+                   str(fixtures / "expat-hash-salt-probe.c"), "-o", str(shim)])
+            build([*compiler, "-shared", str(obj), str(shim), str(paths["EXPAT_LIBRARY"]),
+                   *link_args, "-o", str(module)])
         candidate = run([str(python), str(fixtures / "expat-python-probe.py")], env=candidate_env)
         if candidate.returncode:
             raise RuntimeError(f"diagnostic candidate probe failed: {candidate.stderr}")
@@ -86,16 +90,31 @@ def main() -> int:
             if result.returncode:
                 raise RuntimeError(f"{name} suspension probe failed: {result.stderr}")
             suspension[name] = result.stdout.strip()
+        salt = {}
+        for name, library in (("reference", paths["EXPAT_REFERENCE_LIBRARY"]),
+                              ("candidate", paths["EXPAT_LIBRARY"])):
+            if name == "candidate" and used_shim:
+                salt[name] = None
+                continue
+            executable = root / f"{name}-salt"
+            build([*compiler, "-Wall", "-Wextra", "-Werror", "-I", str(paths["EXPAT_INCLUDE_DIR"]),
+                   str(fixtures / "expat-salt-probe.c"), str(library), *link_args, "-o", str(executable)])
+            result = run([str(executable)])
+            if result.returncode:
+                raise RuntimeError(f"{name} salt probe failed: {result.stderr}")
+            salt[name] = result.stdout.strip()
         report = {
             "reference_runtime": identity.stdout.strip(),
             "unmodified_candidate_import": {"exit": initial.returncode, "stderr": initial.stderr.strip()},
             "reference": json.loads(baseline.stdout),
-            "candidate_with_diagnostic_shim": json.loads(candidate.stdout),
+            "diagnostic_shim_used": used_shim,
+            "candidate": json.loads(candidate.stdout),
             "suspension": suspension,
+            "salt": salt,
         }
         print(json.dumps(report, indent=2, sort_keys=True))
-        return int(initial.returncode != 0 or report["reference"] != report["candidate_with_diagnostic_shim"]
-                   or suspension["reference"] != suspension["candidate"])
+        return int(initial.returncode != 0 or report["reference"] != report["candidate"]
+                   or suspension["reference"] != suspension["candidate"] or salt["reference"] != salt["candidate"])
 
 
 class Interrupted(BaseException):
