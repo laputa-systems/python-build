@@ -785,13 +785,9 @@ def load_rustls_helper():
 
 
 def load_rust_license_helper():
-    path = REPO / "backend" / "rust_licenses.py"
-    spec = importlib.util.spec_from_file_location("rtls_rust_licenses", path)
-    if spec is None or spec.loader is None:
-        raise BuildError(f"cannot load Rust license helper: {path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    from backend import rust_licenses
+
+    return rust_licenses
 
 
 def apply_rtls_patch(checkout: Path, name: str) -> None:

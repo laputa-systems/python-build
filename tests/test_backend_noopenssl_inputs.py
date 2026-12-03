@@ -43,6 +43,12 @@ class LinuxIsolationTests(unittest.TestCase):
                     DRIVER.linux_isolation()
 
 
+class RustLicenseHelperTests(unittest.TestCase):
+    def test_load_rust_license_helper(self):
+        helper = DRIVER.load_rust_license_helper()
+        self.assertTrue(callable(helper.install_rust_licenses))
+
+
 class RtlsSourceSnapshotTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH)
