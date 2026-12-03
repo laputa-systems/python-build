@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,11 +18,17 @@ typedef struct {
 static allocation allocations[MAX_ALLOCATIONS];
 static size_t allocation_count;
 static int bad_free;
+static int fail_realloc;
+static void *fail_realloc_pointer;
+static int fail_allocation;
 static PyMemAllocatorEx pymem;
 static size_t find_allocation(void *pointer);
 
 static void *tracked_pymem_malloc(void *context, size_t size) {
   (void)context;
+  if (fail_allocation) {
+    return NULL;
+  }
   void *pointer = pymem.malloc(pymem.ctx, size);
   if (pointer == NULL || allocation_count == MAX_ALLOCATIONS) {
     pymem.free(pymem.ctx, pointer);
@@ -48,6 +55,12 @@ static void *tracked_pymem_calloc(void *context, size_t count, size_t size) {
 
 static void *tracked_pymem_realloc(void *context, void *pointer, size_t size) {
   (void)context;
+  if (fail_allocation) {
+    return NULL;
+  }
+  if (fail_realloc && pointer == fail_realloc_pointer) {
+    return NULL;
+  }
   if (pointer == NULL) {
     return tracked_pymem_malloc(NULL, size);
   }
@@ -134,8 +147,48 @@ int main(void) {
     return 10;
   }
 
+  XML_Parser child = XML_ExternalEntityParserCreate(parser, NULL, NULL);
+  if (child == NULL) {
+    fputs("XML_ExternalEntityParserCreate failed\n", stderr);
+    XML_ParserFree(parser);
+    PyMem_SetAllocator(PYMEM_DOMAIN_MEM, &pymem);
+    Py_Finalize();
+    return 26;
+  }
+  void *child_buffer = XML_GetBuffer(child, 8);
+  if (child_buffer == NULL || !is_pymem_allocation(child_buffer, 8)) {
+    fputs("external parser input buffer escaped the supplied allocator\n",
+          stderr);
+    XML_ParserFree(child);
+    XML_ParserFree(parser);
+    PyMem_SetAllocator(PYMEM_DOMAIN_MEM, &pymem);
+    Py_Finalize();
+    return 27;
+  }
+  XML_ParserFree(child);
+
+  fail_allocation = 1;
+  if (XML_GetBuffer(parser, INT_MAX) != NULL ||
+      XML_GetErrorCode(parser) != XML_ERROR_NO_MEMORY) {
+    fputs("maximum XML_GetBuffer request did not fail safely\n", stderr);
+    fail_allocation = 0;
+    XML_ParserFree(parser);
+    PyMem_SetAllocator(PYMEM_DOMAIN_MEM, &pymem);
+    Py_Finalize();
+    return 28;
+  }
+  fail_allocation = 0;
+  void *buffer = XML_GetBuffer(parser, 0);
+  if (buffer == NULL || !is_pymem_allocation(buffer, 1)) {
+    fputs("zero length XML_GetBuffer did not return owned storage\n", stderr);
+    XML_ParserFree(parser);
+    PyMem_SetAllocator(PYMEM_DOMAIN_MEM, &pymem);
+    Py_Finalize();
+    return 29;
+  }
+
   const char document[] = "<root>ok</root>";
-  void *buffer = XML_GetBuffer(parser, (int)(sizeof(document) - 1));
+  buffer = XML_GetBuffer(parser, 8);
   if (buffer == NULL) {
     fputs("XML_GetBuffer failed\n", stderr);
     XML_ParserFree(parser);
@@ -143,7 +196,7 @@ int main(void) {
     Py_Finalize();
     return 11;
   }
-  if (!is_pymem_allocation(buffer, sizeof(document) - 1)) {
+  if (!is_pymem_allocation(buffer, 8)) {
     fputs("XML_GetBuffer returned storage outside the supplied allocator\n",
           stderr);
     XML_ParserFree(parser);
@@ -151,6 +204,28 @@ int main(void) {
     Py_Finalize();
     return 20;
   }
+  buffer = XML_GetBuffer(parser, 4096);
+  if (buffer == NULL || !is_pymem_allocation(buffer, 4096)) {
+    fputs("XML_GetBuffer resize escaped the supplied allocator\n", stderr);
+    XML_ParserFree(parser);
+    PyMem_SetAllocator(PYMEM_DOMAIN_MEM, &pymem);
+    Py_Finalize();
+    return 21;
+  }
+  fail_realloc_pointer = buffer;
+  fail_realloc = 1;
+  if (XML_GetBuffer(parser, 1048576) != NULL ||
+      XML_GetErrorCode(parser) != XML_ERROR_NO_MEMORY ||
+      !is_pymem_allocation(buffer, 4096)) {
+    fputs("failed XML_GetBuffer resize lost or replaced the old buffer\n", stderr);
+    fail_realloc = 0;
+    XML_ParserFree(parser);
+    PyMem_SetAllocator(PYMEM_DOMAIN_MEM, &pymem);
+    Py_Finalize();
+    return 22;
+  }
+  fail_realloc = 0;
+  fail_realloc_pointer = NULL;
 
   memcpy(buffer, document, sizeof(document) - 1);
   if (XML_ParseBuffer(parser, (int)(sizeof(document) - 1), XML_TRUE) !=
@@ -160,6 +235,30 @@ int main(void) {
     PyMem_SetAllocator(PYMEM_DOMAIN_MEM, &pymem);
     Py_Finalize();
     return 12;
+  }
+  if (!XML_ParserReset(parser, NULL)) {
+    fputs("XML_ParserReset failed\n", stderr);
+    XML_ParserFree(parser);
+    PyMem_SetAllocator(PYMEM_DOMAIN_MEM, &pymem);
+    Py_Finalize();
+    return 23;
+  }
+  buffer = XML_GetBuffer(parser, (int)(sizeof(document) - 1));
+  if (buffer == NULL || !is_pymem_allocation(buffer, sizeof(document) - 1)) {
+    fputs("XML_GetBuffer after reset escaped the supplied allocator\n", stderr);
+    XML_ParserFree(parser);
+    PyMem_SetAllocator(PYMEM_DOMAIN_MEM, &pymem);
+    Py_Finalize();
+    return 24;
+  }
+  memcpy(buffer, document, sizeof(document) - 1);
+  if (XML_ParseBuffer(parser, (int)(sizeof(document) - 1), XML_TRUE) !=
+      XML_STATUS_OK) {
+    fputs("XML_ParseBuffer after reset rejected a valid document\n", stderr);
+    XML_ParserFree(parser);
+    PyMem_SetAllocator(PYMEM_DOMAIN_MEM, &pymem);
+    Py_Finalize();
+    return 25;
   }
   XML_ParserFree(parser);
   if (bad_free || allocation_count != baseline_allocations) {

@@ -86,7 +86,35 @@ context and resumable stop. A native salt API probe also matched the reference
 for null arguments, before parsing, while busy, and after parsing completed.
 This probe checks return values, while the source inspection establishes where
 the key is used. The donor reported `expat_2.10.0` as its version.
-The PyMem-backed buffer canary still failed with exit 20 because
-`XML_GetBuffer` returned storage outside the supplied allocator. The sampled
-extension results do not establish allocator safety or complete Python and
-CMake compatibility.
+Before the allocator patch below, the PyMem-backed buffer canary failed with
+exit 20 because `XML_GetBuffer` returned storage outside the supplied
+allocator. The sampled extension results do not establish allocator safety or
+complete Python and CMake compatibility.
+
+### PyMem input-buffer patch
+
+The pinned donor has no Laputa-owned fork, so the allocator repair is kept as
+the reproducible consumer patch
+`tests/fixtures/expat-parity-pymem-buffer.patch`, against the commit above.
+Apply it only after checking the donor revision:
+
+```sh
+git apply --check tests/fixtures/expat-parity-pymem-buffer.patch
+git apply tests/fixtures/expat-parity-pymem-buffer.patch
+```
+
+The C wrapper now allocates the buffer returned to callers by the parser's
+actual `XML_Memory_Handling_Suite`; it grows that allocation with the same
+suite, keeps the old pointer and capacity when `realloc` fails, and frees it
+through the same suite on reset or parser destruction. `XML_ParseBuffer`
+copies the caller-filled bytes into the Rust parser's working buffer before
+parsing. The internal parser storage remains Rust-owned, so this establishes
+ownership only for the C-visible input buffer; complete allocator callback
+parity and ownership of other parser allocations remain unqualified.
+
+The existing `tests/expat_memory_suite.py` canary now checks zero-length and
+maximum-size requests, initial allocation, growth, a refused external-buffer
+reallocation with the previous allocation still live, external entity parser
+allocation, parse, reset, and parser cleanup against CPython's actual `PyMem`
+allocator wrappers. On Lisa's Linux x86-64 musl runtime, the exact donor pin
+builds with the patch and the canary passes.
