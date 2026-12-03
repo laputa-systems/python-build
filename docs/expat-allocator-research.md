@@ -31,3 +31,36 @@ documentation reports unsupported parser suspension and an always-null
 `XML_GetInputContext`. Those behaviors have not been independently checked.
 Passing this slice is not evidence of full allocator or consumer compatibility.
 The new unsafe path has not been checked with Miri or a sanitizer.
+
+## Python extension probe
+
+`tests/expat_python_probe.py` compares CPython 3.15.1's actual `pyexpat.c`
+against the installed CPython 3.15.1 extension with Expat 2.8.1. Set
+`CPYTHON_SOURCE` to the CPython source tree, `PYTHON_HOME` to that installed
+runtime, `EXPAT_INCLUDE_DIR` to the Expat 2.8.1 headers, `EXPAT_CONFIG_DIR` to
+its generated configuration directory, `EXPAT_REFERENCE_LIBRARY` to its static
+archive, and `EXPAT_LIBRARY` to the patched candidate archive. Set
+`EXPAT_LINK_ARGS` to additional static-link arguments when needed. Run
+`python3 tests/expat_python_probe.py`. A nonzero result means a build failure
+or a difference in the reported observations.
+
+On Linux x86-64 musl, the extension built from the locked CPython source and
+Expat 2.8.1 headers requires 57 distinct `XML_` symbols. The patched candidate
+provides 56 of them. Its extension cannot import because
+`XML_SetHashSalt16Bytes` is absent. The reference runtime reports CPython
+3.15.1 and `expat_2.8.1`.
+
+To observe behavior after the failed import, the probe builds a diagnostic
+shim that discards the 16-byte salt and calls the candidate's older salt API.
+The shim is not an implementation of the missing API and is not for production.
+With it, the sampled `ParseFile` callbacks, callback exception, malformed XML
+error and ElementTree parse matched the reference. During callbacks,
+`GetInputContext` returned the input bytes with the reference and `None` with
+the candidate. A native C probe also observed that a resumable stop succeeds
+and resumes with the reference. The candidate rejected the stop, returned
+error 37 and has no `XML_ResumeParser` export. CPython's sampled callback error
+uses a non-resumable stop, which is distinct from that suspension test.
+
+These are sampled observations, not a complete Python compatibility suite or
+CMake qualification. The original candidate remains unable to load the actual
+extension. Other allocator ownership and platform gaps above remain open.
