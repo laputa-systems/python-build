@@ -98,10 +98,23 @@ def main() -> int:
                    or suspension["reference"] != suspension["candidate"])
 
 
-if __name__ == "__main__":
-    def terminate(signum, _frame):
-        raise SystemExit(128 + signum)
+class Interrupted(BaseException):
+    def __init__(self, signum: int) -> None:
+        self.signum = signum
 
-    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+
+def terminate(signum, _frame):
+    raise Interrupted(signum)
+
+
+if __name__ == "__main__":
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
         signal.signal(sig, terminate)
-    raise SystemExit(main())
+    try:
+        result = main()
+    except Interrupted as error:
+        print("Interrupted; temporary probe files are removed. Re-run to try again.", file=sys.stderr)
+        signal.signal(error.signum, signal.SIG_DFL)
+        os.kill(os.getpid(), error.signum)
+        raise
+    raise SystemExit(result)
