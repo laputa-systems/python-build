@@ -1,20 +1,29 @@
 # OpenSSL-free hashlib backend
 
-This experiment replaces CPython's `_hashlib` module on native Apple Silicon
-macOS. The Python facade keeps the standard digest objects from `_md5`,
-`_sha1`, `_sha2`, `_sha3`, and `_blake2`. The Rust extension implements HMAC,
-PBKDF2, and scrypt with RustCrypto. It supplies digest objects for
-`sha512_224`, `sha512_256`, `ripemd160`, and `sm3`; the facade composes
-`md5-sha1` from CPython's `_md5` and `_sha1` builtins.
+The Python facade and Rust extension implement CPython's `_hashlib` module.
+The pinned Laputa Graviola fork supplies streaming SHA-1, SHA-2 and fixed-output SHA-3 digests.
+It also supplies HMAC and PBKDF2-HMAC for all supported SHA-1, SHA-2 and
+fixed-output SHA-3 variants.
+MD5-SHA1 combines MD5 with Graviola SHA-1 for hashes, HMAC
+and PBKDF2-HMAC.
+
+CPython supplies MD5, SHAKE and BLAKE2 digests. Its native `_sha3` types retain their
+constructors and methods; their SHA-3 and SHAKE state use Graviola.
+RustCrypto
+supplies RIPEMD-160 and SM3 digest objects,
+the other HMAC and PBKDF2-HMAC variants, and scrypt.
 
 `_hashlib.py` provides the constructor and name interface that `hashlib.py`
-uses. Its `openssl_*` names are compatibility aliases for CPython digest
-constructors. They do not call OpenSSL. The Rust extension is
+uses. Its `openssl_*` names retain CPython’s constructor signatures and
+class-attribute binding behavior. Graviola-backed digest constructors return
+`_hashlib.HASH` objects that callers can update and copy. Direct construction
+and modification of the type raise `TypeError`. The Rust extension is
 `_hashlib_graviola.abi3.so`. It uses a PEP 489 module definition, per-module
 exception and interpreter state, and Rust-only capsules for hash state. Its
 Python API wrappers are created separately inside each interpreter. The Rust
 binding uses `pyo3-ffi` directly; it does not use PyO3's global module cache,
-generated function wrappers, or Python object types.
+generated function wrappers, or Python object types. The rebuilt `_sha3` extension
+links to the same provider through a private C interface.
 
 The replacement has no FIPS mode; `get_fips_mode()` therefore returns `0`.
 

@@ -8,6 +8,20 @@ architecture. On Apple Silicon, use the daemon's arm64 VM for arm64 builds.
 The driver rejects a daemon whose architecture does not match `--target` and
 never uses emulation.
 
+Use a standalone clone, not a linked worktree. The driver mounts the checkout
+at `/work`, and the regression qualifier requires the relocated prefix to sit
+under the `.work/` of the repository named by Git's common directory. In a
+linked worktree that directory lies outside the mount, so qualification fails.
+
+Hosts that load the `rds` kernel module need one more control. With the module
+present, `test_socket`'s `RDSTest` opens real RDS sockets and `testPeek` blocks
+until the suite process times out; where the module is absent the tests skip.
+On such a host, run the driver with a `docker` wrapper on `PATH` that adds
+`--security-opt seccomp=<profile>` to `create` and `run`. The profile must equal
+the daemon's default and additionally fail `socket(AF_RDS, ...)` with
+`EAFNOSUPPORT`. Creating an RDS socket under the default profile loads the
+module, so do not probe a host for it that way.
+
 Add `.work/` to Git's local exclusions before creating scratch files:
 
 ```sh

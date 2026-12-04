@@ -1,8 +1,6 @@
 import _blake2
 import _md5
 import _operator
-import _sha1
-import _sha2
 import _sha3
 import inspect
 import warnings
@@ -32,7 +30,7 @@ class _MD5SHA1:
     def __init__(self, data=b"", *, usedforsecurity=True):
         usedforsecurity = bool(usedforsecurity)
         self._md5 = _md5.md5(data, usedforsecurity=usedforsecurity)
-        self._sha1 = _sha1.sha1(data, usedforsecurity=usedforsecurity)
+        self._sha1 = _constructors["sha1"](data, usedforsecurity=usedforsecurity)
 
     def update(self, data):
         self._md5.update(data)
@@ -51,63 +49,74 @@ class _MD5SHA1:
         return result
 
 
-def _rust_constructor(algorithm):
-    class RustHash:
-        __slots__ = ("_block_size", "_digest_size", "_name", "_state")
+class _HashType(type):
+    def __call__(cls, *args, **kwargs):
+        raise TypeError(f"cannot create '{cls.__module__}.{cls.__name__}' instances")
 
-        def __init__(self, data=b"", *, usedforsecurity=True):
-            bool(usedforsecurity)
-            self._state, self._digest_size, self._block_size = (
-                _hashlib_graviola.hash_state_new(algorithm, data)
+    def __setattr__(cls, name, value):
+        raise TypeError(f"cannot set attributes of immutable type '{cls.__module__}.{cls.__name__}'")
+
+    def __delattr__(cls, name):
+        raise TypeError(f"cannot delete attributes of immutable type '{cls.__module__}.{cls.__name__}'")
+
+
+class HASH(metaclass=_HashType):
+    __slots__ = ("_block_size", "_digest_size", "_name", "_state")
+
+    def __new__(cls, *args, **kwargs):
+        raise TypeError("cannot create '_hashlib.HASH' instances")
+
+    def __repr__(self):
+        return f"<{self._name} HASH object @ {id(self):#x}>"
+
+    @property
+    def name(self):
+        return self._name
+
+    @property
+    def digest_size(self):
+        return self._digest_size
+
+    @property
+    def block_size(self):
+        return self._block_size
+
+    def __setattr__(self, name, value):
+        if name in ("name", "digest_size", "block_size"):
+            raise AttributeError(
+                f"attribute '{name}' of '_hashlib.HASH' objects is not writable"
             )
-            self._name = algorithm
+        object.__setattr__(self, name, value)
 
-        @property
-        def name(self):
-            return self._name
+    def __delattr__(self, name):
+        if name in ("name", "digest_size", "block_size"):
+            raise AttributeError(
+                f"attribute '{name}' of '_hashlib.HASH' objects is not writable"
+            )
+        object.__delattr__(self, name)
 
-        @property
-        def digest_size(self):
-            return self._digest_size
+    def update(self, data):
+        _hashlib_graviola.state_update(self._state, data)
 
-        @property
-        def block_size(self):
-            return self._block_size
+    def digest(self):
+        return _hashlib_graviola.state_digest(self._state)
 
-        def __setattr__(self, name, value):
-            if name in ("name", "digest_size", "block_size"):
-                raise AttributeError(
-                    f"attribute '{name}' of '_hashlib.HASH' objects is not writable"
-                )
-            object.__setattr__(self, name, value)
+    def hexdigest(self):
+        return self.digest().hex()
 
-        def __delattr__(self, name):
-            if name in ("name", "digest_size", "block_size"):
-                raise AttributeError(
-                    f"attribute '{name}' of '_hashlib.HASH' objects is not writable"
-                )
-            object.__delattr__(self, name)
+    def __reduce_ex__(self, protocol):
+        raise TypeError("cannot pickle '_hashlib.HASH' object")
 
-        def update(self, data):
-            _hashlib_graviola.state_update(self._state, data)
+    def copy(self):
+        result = object.__new__(type(self))
+        result._state = _hashlib_graviola.state_copy(self._state)
+        result._name = self._name
+        result._digest_size = self._digest_size
+        result._block_size = self._block_size
+        return result
 
-        def digest(self):
-            return _hashlib_graviola.state_digest(self._state)
 
-        def hexdigest(self):
-            return self.digest().hex()
-
-        def __reduce_ex__(self, protocol):
-            raise TypeError("cannot pickle '_hashlib.HASH' object")
-
-        def copy(self):
-            result = object.__new__(type(self))
-            result._state = _hashlib_graviola.state_copy(self._state)
-            result._name = self._name
-            result._digest_size = self._digest_size
-            result._block_size = self._block_size
-            return result
-
+def _rust_constructor(algorithm):
     def constructor(data=_NO_DATA, *, usedforsecurity=True, string=None):
         if string is not None:
             if data is not _NO_DATA:
@@ -125,7 +134,13 @@ def _rust_constructor(algorithm):
             data = string
         elif data is _NO_DATA:
             data = b""
-        return RustHash(data, usedforsecurity=usedforsecurity)
+        bool(usedforsecurity)
+        result = object.__new__(HASH)
+        result._state, result._digest_size, result._block_size = (
+            _hashlib_graviola.hash_state_new(algorithm, data)
+        )
+        result._name = algorithm
+        return result
 
     constructor.__signature__ = _openssl_fallback_signature
     constructor.__name__ = "openssl_" + algorithm
@@ -137,11 +152,11 @@ def _rust_constructor(algorithm):
 _constructors = {
     "md5": _md5.md5,
     "md5-sha1": _md5_sha1,
-    "sha1": _sha1.sha1,
-    "sha224": _sha2.sha224,
-    "sha256": _sha2.sha256,
-    "sha384": _sha2.sha384,
-    "sha512": _sha2.sha512,
+    "sha1": _rust_constructor("sha1"),
+    "sha224": _rust_constructor("sha224"),
+    "sha256": _rust_constructor("sha256"),
+    "sha384": _rust_constructor("sha384"),
+    "sha512": _rust_constructor("sha512"),
     "sha512_224": _rust_constructor("sha512_224"),
     "sha512_256": _rust_constructor("sha512_256"),
     "blake2b": _blake2.blake2b,
@@ -164,18 +179,7 @@ UnsupportedDigestmodError = _hashlib_graviola.UnsupportedDigestmodError
 compare_digest = _operator._compare_digest
 
 
-class _HMACMeta(type):
-    def __call__(cls, *args, **kwargs):
-        raise TypeError("cannot create '_hashlib.HMAC' instances")
-
-    def __setattr__(cls, name, value):
-        raise TypeError("cannot set attributes of immutable type '_hashlib.HMAC'")
-
-    def __delattr__(cls, name):
-        raise TypeError("cannot delete attributes of immutable type '_hashlib.HMAC'")
-
-
-class HMAC(metaclass=_HMACMeta):
+class HMAC(metaclass=_HashType):
     __slots__ = ("_algorithm", "_block_size", "_digest_size", "_state")
 
     def __new__(cls, *args, **kwargs):
@@ -311,6 +315,8 @@ class _OpensslConstructor:
         self.__module__ = __name__
 
     def __call__(self, *args, **kwargs):
+        if args and "data" in kwargs:
+            raise TypeError(f"{self.__name__}() argument given by name ('data') and position")
         return self._builtin(*args, **kwargs)
 
     def __repr__(self):

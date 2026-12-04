@@ -1,12 +1,18 @@
 mod python_ffi;
+mod sha3_ffi;
 
 use blake2::{Blake2b512, Blake2s256};
+use graviola::hashing::{self, Hash, HashContext, hmac::Hmac as GraviolaHmac};
+use graviola::hashing::hmac::{
+    HmacSha1, HmacSha224, HmacSha512_224, HmacSha512_256,
+    HmacSha3_224, HmacSha3_256, HmacSha3_384, HmacSha3_512,
+};
+use graviola::hashing::sha1::Sha1Context;
+use graviola::hashing::sha2::{Sha224Context, Sha512_224Context, Sha512_256Context};
 use hmac::{Hmac, KeyInit, Mac, SimpleHmac};
 use md5::Md5;
 use ripemd::Ripemd160;
-use sha1::{Digest, Sha1};
-use sha2::{Sha224, Sha256, Sha384, Sha512, Sha512_224, Sha512_256};
-use sha3::{Sha3_224, Sha3_256, Sha3_384, Sha3_512};
+use hmac::digest::Digest;
 use sm3::Sm3;
 
 #[derive(Debug)]
@@ -22,17 +28,17 @@ enum HmacState {
     Blake2s(SimpleHmac<Blake2s256>),
     Md5(Hmac<Md5>),
     Md5Sha1(Md5Sha1Hmac),
-    Sha1(Hmac<Sha1>),
-    Sha224(Hmac<Sha224>),
-    Sha256(Hmac<Sha256>),
-    Sha384(Hmac<Sha384>),
-    Sha512(Hmac<Sha512>),
-    Sha512_224(Hmac<Sha512_224>),
-    Sha512_256(Hmac<Sha512_256>),
-    Sha3_224(SimpleHmac<Sha3_224>),
-    Sha3_256(SimpleHmac<Sha3_256>),
-    Sha3_384(SimpleHmac<Sha3_384>),
-    Sha3_512(SimpleHmac<Sha3_512>),
+    Sha1(HmacSha1),
+    Sha224(HmacSha224),
+    Sha256(GraviolaHmac<hashing::Sha256>),
+    Sha384(GraviolaHmac<hashing::Sha384>),
+    Sha512(GraviolaHmac<hashing::Sha512>),
+    Sha512_224(HmacSha512_224),
+    Sha512_256(HmacSha512_256),
+    Sha3_224(HmacSha3_224),
+    Sha3_256(HmacSha3_256),
+    Sha3_384(HmacSha3_384),
+    Sha3_512(HmacSha3_512),
     Ripemd160(Hmac<Ripemd160>),
     Sm3(Hmac<Sm3>),
 }
@@ -51,39 +57,17 @@ impl HmacState {
                 .map(Self::Md5)
                 .map_err(invalid_length),
             "md5-sha1" => Ok(Self::Md5Sha1(Md5Sha1Hmac::new(key))),
-            "sha1" => Hmac::<Sha1>::new_from_slice(key)
-                .map(Self::Sha1)
-                .map_err(invalid_length),
-            "sha224" => Hmac::<Sha224>::new_from_slice(key)
-                .map(Self::Sha224)
-                .map_err(invalid_length),
-            "sha256" => Hmac::<Sha256>::new_from_slice(key)
-                .map(Self::Sha256)
-                .map_err(invalid_length),
-            "sha384" => Hmac::<Sha384>::new_from_slice(key)
-                .map(Self::Sha384)
-                .map_err(invalid_length),
-            "sha512" => Hmac::<Sha512>::new_from_slice(key)
-                .map(Self::Sha512)
-                .map_err(invalid_length),
-            "sha512_224" => Hmac::<Sha512_224>::new_from_slice(key)
-                .map(Self::Sha512_224)
-                .map_err(invalid_length),
-            "sha512_256" => Hmac::<Sha512_256>::new_from_slice(key)
-                .map(Self::Sha512_256)
-                .map_err(invalid_length),
-            "sha3_224" => SimpleHmac::<Sha3_224>::new_from_slice(key)
-                .map(Self::Sha3_224)
-                .map_err(invalid_length),
-            "sha3_256" => SimpleHmac::<Sha3_256>::new_from_slice(key)
-                .map(Self::Sha3_256)
-                .map_err(invalid_length),
-            "sha3_384" => SimpleHmac::<Sha3_384>::new_from_slice(key)
-                .map(Self::Sha3_384)
-                .map_err(invalid_length),
-            "sha3_512" => SimpleHmac::<Sha3_512>::new_from_slice(key)
-                .map(Self::Sha3_512)
-                .map_err(invalid_length),
+            "sha1" => Ok(Self::Sha1(HmacSha1::new(key))),
+            "sha224" => Ok(Self::Sha224(HmacSha224::new(key))),
+            "sha256" => Ok(Self::Sha256(GraviolaHmac::new(key))),
+            "sha384" => Ok(Self::Sha384(GraviolaHmac::new(key))),
+            "sha512" => Ok(Self::Sha512(GraviolaHmac::new(key))),
+            "sha512_224" => Ok(Self::Sha512_224(HmacSha512_224::new(key))),
+            "sha512_256" => Ok(Self::Sha512_256(HmacSha512_256::new(key))),
+            "sha3_224" => Ok(Self::Sha3_224(HmacSha3_224::new(key))),
+            "sha3_256" => Ok(Self::Sha3_256(HmacSha3_256::new(key))),
+            "sha3_384" => Ok(Self::Sha3_384(HmacSha3_384::new(key))),
+            "sha3_512" => Ok(Self::Sha3_512(HmacSha3_512::new(key))),
             "ripemd160" => Hmac::<Ripemd160>::new_from_slice(key)
                 .map(Self::Ripemd160)
                 .map_err(invalid_length),
@@ -122,17 +106,17 @@ impl HmacState {
             Self::Blake2s(mac) => mac.clone().finalize().into_bytes().to_vec(),
             Self::Md5(mac) => mac.clone().finalize().into_bytes().to_vec(),
             Self::Md5Sha1(mac) => mac.digest().to_vec(),
-            Self::Sha1(mac) => mac.clone().finalize().into_bytes().to_vec(),
-            Self::Sha224(mac) => mac.clone().finalize().into_bytes().to_vec(),
-            Self::Sha256(mac) => mac.clone().finalize().into_bytes().to_vec(),
-            Self::Sha384(mac) => mac.clone().finalize().into_bytes().to_vec(),
-            Self::Sha512(mac) => mac.clone().finalize().into_bytes().to_vec(),
-            Self::Sha512_224(mac) => mac.clone().finalize().into_bytes().to_vec(),
-            Self::Sha512_256(mac) => mac.clone().finalize().into_bytes().to_vec(),
-            Self::Sha3_224(mac) => mac.clone().finalize().into_bytes().to_vec(),
-            Self::Sha3_256(mac) => mac.clone().finalize().into_bytes().to_vec(),
-            Self::Sha3_384(mac) => mac.clone().finalize().into_bytes().to_vec(),
-            Self::Sha3_512(mac) => mac.clone().finalize().into_bytes().to_vec(),
+            Self::Sha1(mac) => mac.clone().finish().to_vec(),
+            Self::Sha224(mac) => mac.clone().finish().to_vec(),
+            Self::Sha256(mac) => mac.clone().finish().as_ref().to_vec(),
+            Self::Sha384(mac) => mac.clone().finish().as_ref().to_vec(),
+            Self::Sha512(mac) => mac.clone().finish().as_ref().to_vec(),
+            Self::Sha512_224(mac) => mac.clone().finish().to_vec(),
+            Self::Sha512_256(mac) => mac.clone().finish().to_vec(),
+            Self::Sha3_224(mac) => mac.clone().finish().to_vec(),
+            Self::Sha3_256(mac) => mac.clone().finish().to_vec(),
+            Self::Sha3_384(mac) => mac.clone().finish().to_vec(),
+            Self::Sha3_512(mac) => mac.clone().finish().to_vec(),
             Self::Ripemd160(mac) => mac.clone().finalize().into_bytes().to_vec(),
             Self::Sm3(mac) => mac.clone().finalize().into_bytes().to_vec(),
         }
@@ -142,16 +126,18 @@ impl HmacState {
 #[derive(Clone)]
 struct Md5Sha1Hmac {
     inner_md5: Md5,
-    inner_sha1: Sha1,
+    inner_sha1: Sha1Context,
     outer_md5: Md5,
-    outer_sha1: Sha1,
+    outer_sha1: Sha1Context,
 }
 
 impl Md5Sha1Hmac {
     fn new(key: &[u8]) -> Self {
         let normalized_key = if key.len() > 64 {
             let md5 = Md5::digest(key);
-            let sha1 = Sha1::digest(key);
+            let mut context = Sha1Context::new();
+            context.update(key);
+            let sha1 = context.finish();
             let mut result = Vec::with_capacity(36);
             result.extend_from_slice(&md5);
             result.extend_from_slice(&sha1);
@@ -171,12 +157,12 @@ impl Md5Sha1Hmac {
         }
         let mut inner_md5 = Md5::new();
         inner_md5.update(inner_pad);
-        let mut inner_sha1 = Sha1::new();
-        inner_sha1.update(inner_pad);
+        let mut inner_sha1 = Sha1Context::new();
+        inner_sha1.update(&inner_pad);
         let mut outer_md5 = Md5::new();
         outer_md5.update(outer_pad);
-        let mut outer_sha1 = Sha1::new();
-        outer_sha1.update(outer_pad);
+        let mut outer_sha1 = Sha1Context::new();
+        outer_sha1.update(&outer_pad);
         Self {
             inner_md5,
             inner_sha1,
@@ -193,14 +179,14 @@ impl Md5Sha1Hmac {
     fn digest(&self) -> [u8; 36] {
         let mut inner_digest = [0u8; 36];
         inner_digest[..16].copy_from_slice(&self.inner_md5.clone().finalize());
-        inner_digest[16..].copy_from_slice(&self.inner_sha1.clone().finalize());
+        inner_digest[16..].copy_from_slice(&self.inner_sha1.clone().finish());
         let mut outer_md5 = self.outer_md5.clone();
         outer_md5.update(inner_digest);
         let mut outer_sha1 = self.outer_sha1.clone();
-        outer_sha1.update(inner_digest);
+        outer_sha1.update(&inner_digest);
         let mut digest = [0u8; 36];
         digest[..16].copy_from_slice(&outer_md5.finalize());
-        digest[16..].copy_from_slice(&outer_sha1.finalize());
+        digest[16..].copy_from_slice(&outer_sha1.finish());
         digest
     }
 }
@@ -215,7 +201,7 @@ pub(crate) struct HmacObject {
 impl HmacObject {
     pub(crate) fn new(algorithm: &'static str, key: &[u8]) -> Result<Self, BackendError> {
         let state = HmacState::new(algorithm, key)?;
-        let (digest_size, block_size) = hmac_metadata(algorithm)
+        let (digest_size, block_size) = digest_metadata(algorithm)
             .ok_or_else(|| BackendError::UnsupportedDigest(algorithm.to_owned()))?;
         Ok(Self {
             state,
@@ -233,7 +219,7 @@ impl HmacObject {
     }
 }
 
-fn hmac_metadata(algorithm: &str) -> Option<(usize, usize)> {
+fn digest_metadata(algorithm: &str) -> Option<(usize, usize)> {
     match algorithm {
         "blake2b" => Some((64, 128)),
         "blake2s" => Some((32, 64)),
@@ -258,8 +244,13 @@ fn hmac_metadata(algorithm: &str) -> Option<(usize, usize)> {
 
 #[derive(Clone)]
 enum ExtraDigestState {
-    Sha512_224(Sha512_224),
-    Sha512_256(Sha512_256),
+    Sha1(Sha1Context),
+    Sha224(Sha224Context),
+    Sha256(<hashing::Sha256 as Hash>::Context),
+    Sha384(<hashing::Sha384 as Hash>::Context),
+    Sha512(<hashing::Sha512 as Hash>::Context),
+    Sha512_224(Sha512_224Context),
+    Sha512_256(Sha512_256Context),
     Ripemd160(Ripemd160),
     Sm3(Sm3),
 }
@@ -267,8 +258,13 @@ enum ExtraDigestState {
 impl ExtraDigestState {
     fn new(name: &str) -> Option<Self> {
         match name {
-            "sha512_224" => Some(Self::Sha512_224(Sha512_224::new())),
-            "sha512_256" => Some(Self::Sha512_256(Sha512_256::new())),
+            "sha1" => Some(Self::Sha1(Sha1Context::new())),
+            "sha224" => Some(Self::Sha224(Sha224Context::new())),
+            "sha256" => Some(Self::Sha256(hashing::Sha256::new())),
+            "sha384" => Some(Self::Sha384(hashing::Sha384::new())),
+            "sha512" => Some(Self::Sha512(hashing::Sha512::new())),
+            "sha512_224" => Some(Self::Sha512_224(Sha512_224Context::new())),
+            "sha512_256" => Some(Self::Sha512_256(Sha512_256Context::new())),
             "ripemd160" => Some(Self::Ripemd160(Ripemd160::new())),
             "sm3" => Some(Self::Sm3(Sm3::new())),
             _ => None,
@@ -277,6 +273,11 @@ impl ExtraDigestState {
 
     fn update(&mut self, data: &[u8]) {
         match self {
+            Self::Sha1(state) => state.update(data),
+            Self::Sha224(state) => state.update(data),
+            Self::Sha256(state) => state.update(data),
+            Self::Sha384(state) => state.update(data),
+            Self::Sha512(state) => state.update(data),
             Self::Sha512_224(state) => state.update(data),
             Self::Sha512_256(state) => state.update(data),
             Self::Ripemd160(state) => state.update(data),
@@ -286,8 +287,13 @@ impl ExtraDigestState {
 
     fn digest(&self) -> Vec<u8> {
         match self {
-            Self::Sha512_224(state) => state.clone().finalize().to_vec(),
-            Self::Sha512_256(state) => state.clone().finalize().to_vec(),
+            Self::Sha1(state) => state.clone().finish().to_vec(),
+            Self::Sha224(state) => state.clone().finish().to_vec(),
+            Self::Sha256(state) => state.clone().finish().as_ref().to_vec(),
+            Self::Sha384(state) => state.clone().finish().as_ref().to_vec(),
+            Self::Sha512(state) => state.clone().finish().as_ref().to_vec(),
+            Self::Sha512_224(state) => state.clone().finish().to_vec(),
+            Self::Sha512_256(state) => state.clone().finish().to_vec(),
             Self::Ripemd160(state) => state.clone().finalize().to_vec(),
             Self::Sm3(state) => state.clone().finalize().to_vec(),
         }
@@ -302,16 +308,11 @@ pub(crate) struct HashObject {
 }
 
 impl HashObject {
-    pub(crate) fn new(algorithm: &'static str) -> Result<Self, BackendError> {
+    pub(crate) fn new(algorithm: &str) -> Result<Self, BackendError> {
         let state = ExtraDigestState::new(algorithm)
             .ok_or_else(|| BackendError::UnsupportedDigest(algorithm.to_owned()))?;
-        let (digest_size, block_size) = match algorithm {
-            "sha512_224" => (28, 128),
-            "sha512_256" => (32, 128),
-            "ripemd160" => (20, 64),
-            "sm3" => (32, 64),
-            _ => return Err(BackendError::UnsupportedDigest(algorithm.to_owned())),
-        };
+        let (digest_size, block_size) = digest_metadata(algorithm)
+            .ok_or_else(|| BackendError::UnsupportedDigest(algorithm.to_owned()))?;
         Ok(Self {
             state,
             digest_size,
@@ -330,8 +331,8 @@ impl HashObject {
 
 #[derive(Clone)]
 pub(crate) enum NativeState {
-    Hash(HashObject),
-    Hmac(HmacObject),
+    Hash(Box<HashObject>),
+    Hmac(Box<HmacObject>),
 }
 
 impl NativeState {
@@ -366,13 +367,7 @@ pub(crate) fn normalize_digest_name(name: &str) -> String {
 }
 
 pub(crate) fn new_hash(name: &str) -> Result<HashObject, BackendError> {
-    match normalize_digest_name(name).as_str() {
-        "sha512_224" => HashObject::new("sha512_224"),
-        "sha512_256" => HashObject::new("sha512_256"),
-        "ripemd160" => HashObject::new("ripemd160"),
-        "sm3" => HashObject::new("sm3"),
-        _ => Err(BackendError::UnsupportedDigest(name.to_owned())),
-    }
+    HashObject::new(&normalize_digest_name(name))
 }
 
 pub(crate) fn new_hmac(name: &str, key: &[u8]) -> Result<HmacObject, BackendError> {
@@ -426,16 +421,40 @@ macro_rules! pbkdf2_simple {
 
 pbkdf2_simple!(pbkdf2_blake2b, Blake2b512);
 pbkdf2_simple!(pbkdf2_blake2s, Blake2s256);
-pbkdf2_simple!(pbkdf2_sha3_224, Sha3_224);
-pbkdf2_simple!(pbkdf2_sha3_256, Sha3_256);
-pbkdf2_simple!(pbkdf2_sha3_384, Sha3_384);
-pbkdf2_simple!(pbkdf2_sha3_512, Sha3_512);
 
-fn hmac_md5_sha1(key: &[u8], first: &[u8], second: &[u8]) -> [u8; 36] {
-    let mut mac = Md5Sha1Hmac::new(key);
-    mac.update(first);
-    mac.update(second);
-    mac.digest()
+fn derive_pbkdf2_blocks<T: AsRef<[u8]>>(
+    salt: &[u8],
+    iterations: u32,
+    result: &mut [u8],
+    digest_size: usize,
+    hmac: impl Fn(&[u8], &[u8]) -> T,
+) {
+    for (index, output) in result.chunks_mut(digest_size).enumerate() {
+        let counter = ((index as u32) + 1).to_be_bytes();
+        let mut value = hmac(salt, &counter);
+        output.copy_from_slice(&value.as_ref()[..output.len()]);
+        for _ in 1..iterations {
+            value = hmac(value.as_ref(), &[]);
+            for (dst, byte) in output.iter_mut().zip(value.as_ref()) {
+                *dst ^= byte;
+            }
+        }
+    }
+}
+
+macro_rules! graviola_pbkdf2 {
+    ($mac:ty, $size:expr) => {
+        ($size, |password, salt, iterations, result| {
+            let keyed = <$mac>::new(password);
+            derive_pbkdf2_blocks(salt, iterations, result, $size, |first, second| {
+                let mut mac = keyed.clone();
+                mac.update(first);
+                mac.update(second);
+                mac.finish()
+            });
+            Ok(())
+        })
+    };
 }
 
 fn pbkdf2_md5_sha1(
@@ -444,18 +463,13 @@ fn pbkdf2_md5_sha1(
     iterations: u32,
     result: &mut [u8],
 ) -> Result<(), hmac::digest::InvalidLength> {
-    for (index, output) in result.chunks_mut(36).enumerate() {
-        let counter = ((index as u32) + 1).to_be_bytes();
-        let mut value = hmac_md5_sha1(password, salt, &counter);
-        let mut block = value;
-        for _ in 1..iterations {
-            value = hmac_md5_sha1(password, &value, &[]);
-            for (dst, byte) in block.iter_mut().zip(value) {
-                *dst ^= byte;
-            }
-        }
-        output.copy_from_slice(&block[..output.len()]);
-    }
+    let keyed = Md5Sha1Hmac::new(password);
+    derive_pbkdf2_blocks(salt, iterations, result, 36, |first, second| {
+        let mut mac = keyed.clone();
+        mac.update(first);
+        mac.update(second);
+        mac.digest()
+    });
     Ok(())
 }
 
@@ -481,17 +495,17 @@ pub(crate) fn pbkdf2_parameters(
         "blake2b" => (64, pbkdf2_blake2b),
         "blake2s" => (32, pbkdf2_blake2s),
         "md5-sha1" => (36, pbkdf2_md5_sha1),
-        "sha1" => (20, pbkdf2_for::<Sha1>),
-        "sha224" => (28, pbkdf2_for::<Sha224>),
-        "sha256" => (32, pbkdf2_for::<Sha256>),
-        "sha384" => (48, pbkdf2_for::<Sha384>),
-        "sha512" => (64, pbkdf2_for::<Sha512>),
-        "sha512_224" => (28, pbkdf2_for::<Sha512_224>),
-        "sha512_256" => (32, pbkdf2_for::<Sha512_256>),
-        "sha3_224" => (28, pbkdf2_sha3_224),
-        "sha3_256" => (32, pbkdf2_sha3_256),
-        "sha3_384" => (48, pbkdf2_sha3_384),
-        "sha3_512" => (64, pbkdf2_sha3_512),
+        "sha1" => graviola_pbkdf2!(HmacSha1, 20),
+        "sha224" => graviola_pbkdf2!(HmacSha224, 28),
+        "sha256" => graviola_pbkdf2!(GraviolaHmac<hashing::Sha256>, 32),
+        "sha384" => graviola_pbkdf2!(GraviolaHmac<hashing::Sha384>, 48),
+        "sha512" => graviola_pbkdf2!(GraviolaHmac<hashing::Sha512>, 64),
+        "sha512_224" => graviola_pbkdf2!(HmacSha512_224, 28),
+        "sha512_256" => graviola_pbkdf2!(HmacSha512_256, 32),
+        "sha3_224" => graviola_pbkdf2!(HmacSha3_224, 28),
+        "sha3_256" => graviola_pbkdf2!(HmacSha3_256, 32),
+        "sha3_384" => graviola_pbkdf2!(HmacSha3_384, 48),
+        "sha3_512" => graviola_pbkdf2!(HmacSha3_512, 64),
         "ripemd160" => (20, pbkdf2_for::<Ripemd160>),
         "sm3" => (32, pbkdf2_for::<Sm3>),
         "shake_128" | "shake_256" => {
