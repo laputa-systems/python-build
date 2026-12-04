@@ -1,0 +1,205 @@
+import base64
+import csv
+import hashlib
+import io
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from buildsys.targets import TARGETS
+from buildsys.wheels import (
+    LOCK,
+    MACOS_DEPLOYMENT_TARGET,
+    RECIPES,
+    WheelLaneError,
+    elf_problems,
+    load_lock,
+    macho_problems,
+    platform_tag,
+    retag,
+)
+
+DIST_INFO = "demo-1.0.dist-info"
+
+
+def _record_hash(data: bytes) -> str:
+    return "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+
+
+def _write_wheel(path: Path, tags: list[str]) -> None:
+    members = {
+        "demo/__init__.py": b"VALUE = 1\n",
+        "demo/_native.so": b"\x7fELF binary",
+        f"{DIST_INFO}/METADATA": b"Metadata-Version: 2.1\nName: demo\nVersion: 1.0\n",
+        f"{DIST_INFO}/WHEEL": (
+            "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: false\n"
+            + "".join(f"Tag: {tag}\n" for tag in tags)
+        ).encode(),
+    }
+    record = io.StringIO()
+    writer = csv.writer(record, lineterminator="\n")
+    for name, data in members.items():
+        writer.writerow([name, _record_hash(data), str(len(data))])
+    writer.writerow([f"{DIST_INFO}/RECORD", "", ""])
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+        archive.writestr(f"{DIST_INFO}/RECORD", record.getvalue())
+
+
+class RetagTests(unittest.TestCase):
+    def test_retag_renames_the_wheel_and_keeps_its_record_consistent(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "demo-1.0-cp315-cp315-linux_x86_64.whl"
+            _write_wheel(source, ["cp315-cp315-linux_x86_64"])
+            tagged = retag(source, "musllinux_1_2_x86_64", root / "out")
+            self.assertEqual(tagged.name, "demo-1.0-cp315-cp315-musllinux_1_2_x86_64.whl")
+            with zipfile.ZipFile(tagged) as archive:
+                wheel = archive.read(f"{DIST_INFO}/WHEEL")
+                self.assertIn(b"Tag: cp315-cp315-musllinux_1_2_x86_64\n", wheel)
+                self.assertNotIn(b"linux_x86_64\n", wheel.replace(b"musllinux_1_2_x86_64", b""))
+                rows = {
+                    row[0]: row
+                    for row in csv.reader(io.StringIO(archive.read(f"{DIST_INFO}/RECORD").decode()))
+                }
+                for name in archive.namelist():
+                    if name.endswith("RECORD"):
+                        continue
+                    data = archive.read(name)
+                    self.assertEqual(rows[name][1:], [_record_hash(data), str(len(data))], name)
+                self.assertEqual(archive.read("demo/_native.so"), b"\x7fELF binary")
+
+    def test_retag_collapses_several_platform_tags_into_one(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "demo-1.0-cp315-cp315-macosx_11_0_arm64.whl"
+            _write_wheel(source, ["cp315-cp315-macosx_11_0_arm64", "cp315-cp315-macosx_12_0_arm64"])
+            tagged = retag(source, "macosx_15_0_arm64", root / "out")
+            with zipfile.ZipFile(tagged) as archive:
+                wheel = archive.read(f"{DIST_INFO}/WHEEL").decode()
+            self.assertEqual([line for line in wheel.splitlines() if line.startswith("Tag:")],
+                             ["Tag: cp315-cp315-macosx_15_0_arm64"])
+
+    def test_a_pure_wheel_is_not_retagged(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "demo-1.0-py3-none-any.whl"
+            _write_wheel(source, ["py3-none-any"])
+            with self.assertRaises(WheelLaneError):
+                retag(source, "musllinux_1_2_x86_64", root / "out")
+
+
+class PlatformTagTests(unittest.TestCase):
+    def test_each_target_gets_the_tag_the_mirror_selects(self) -> None:
+        self.assertEqual(platform_tag(TARGETS["x86_64-unknown-linux-musl"]), "musllinux_1_2_x86_64")
+        self.assertEqual(platform_tag(TARGETS["aarch64-unknown-linux-musl"]), "musllinux_1_2_aarch64")
+        self.assertEqual(platform_tag(TARGETS["aarch64-apple-darwin"]), "macosx_15_0_arm64")
+
+
+ELF_HEADER = "ELF Header:\n  Class:                             ELF64\n  Machine:                           Advanced Micro Devices X86-64\n"
+
+
+def _dynamic(*records: tuple[str, str]) -> str:
+    return "".join(f" 0x0000000000000001 ({tag}) Shared library: [{value}]\n" for tag, value in records)
+
+
+class ElfPolicyTests(unittest.TestCase):
+    def problems(self, dynamic: str, *, comment: str = "", header: str = ELF_HEADER) -> list[str]:
+        return elf_problems(
+            "demo/_native.so", header=header, dynamic=dynamic, comment=comment,
+            machine="x86_64", bundled_sonames={"libdemo.so.1"},
+        )
+
+    def test_musl_and_bundled_libraries_are_the_whole_runtime(self) -> None:
+        dynamic = _dynamic(("NEEDED", "libc.musl-x86_64.so.1"), ("NEEDED", "libdemo.so.1"), ("RUNPATH", "$ORIGIN/../demo.libs"))
+        self.assertEqual(self.problems(dynamic, comment="String dump:\n  [     0] clang version 23.1.5\n"), [])
+
+    def test_gcc_runtime_libraries_and_glibc_are_rejected(self) -> None:
+        for library in ("libgcc_s.so.1", "libstdc++.so.6", "libc.so.6", "libopenblas.so.0"):
+            with self.subTest(library=library):
+                self.assertTrue(self.problems(_dynamic(("NEEDED", "libc.musl-x86_64.so.1"), ("NEEDED", library))))
+
+    def test_search_paths_outside_the_wheel_and_gcc_objects_are_rejected(self) -> None:
+        self.assertTrue(self.problems(_dynamic(("RPATH", "/usr/local/lib"))))
+        self.assertTrue(self.problems("", comment="String dump:\n  [     0] GCC: (Alpine 15.2.0) 15.2.0\n"))
+
+    def test_another_architecture_is_rejected(self) -> None:
+        arm = ELF_HEADER.replace("Advanced Micro Devices X86-64", "AArch64")
+        self.assertTrue(self.problems("", header=arm))
+
+
+def _load_commands(*commands: tuple[str, str]) -> str:
+    text = []
+    for command, value in commands:
+        text.append(f"Load command 1\n          cmd {command}\n      cmdsize 56\n")
+        if command == "LC_BUILD_VERSION":
+            text.append(f" platform 1\n    minos {value}\n      sdk 27.2\n")
+        else:
+            text.append(f"         name {value} (offset 24)\n")
+    return "".join(text)
+
+
+class MachoPolicyTests(unittest.TestCase):
+    def problems(self, load_commands: str, architectures: str = "arm64") -> list[str]:
+        return macho_problems("demo/_native.so", load_commands=load_commands,
+                              architectures=architectures, bundled={"libdemo.dylib"})
+
+    def test_system_and_bundled_libraries_at_the_wheel_floor_are_accepted(self) -> None:
+        commands = _load_commands(
+            ("LC_BUILD_VERSION", MACOS_DEPLOYMENT_TARGET),
+            ("LC_LOAD_DYLIB", "/usr/lib/libSystem.B.dylib"),
+            ("LC_LOAD_DYLIB", "/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate"),
+            ("LC_LOAD_DYLIB", "@rpath/libdemo.dylib"),
+        )
+        self.assertEqual(self.problems(commands), [])
+
+    def test_host_libraries_and_a_newer_deployment_target_are_rejected(self) -> None:
+        self.assertTrue(self.problems(_load_commands(
+            ("LC_BUILD_VERSION", MACOS_DEPLOYMENT_TARGET), ("LC_LOAD_DYLIB", "/opt/homebrew/lib/libomp.dylib"))))
+        self.assertTrue(self.problems(_load_commands(("LC_BUILD_VERSION", "27.0"))))
+        self.assertTrue(self.problems(_load_commands(("LC_LOAD_DYLIB", "/usr/lib/libSystem.B.dylib"))))
+
+    def test_only_arm64_images_are_accepted(self) -> None:
+        commands = _load_commands(("LC_BUILD_VERSION", MACOS_DEPLOYMENT_TARGET))
+        self.assertTrue(self.problems(commands, architectures="x86_64 arm64"))
+
+
+class LockTests(unittest.TestCase):
+    def test_the_committed_lock_pins_every_recipe_tool_and_target(self) -> None:
+        lock = load_lock()
+        self.assertEqual(set(lock.packages), set(RECIPES))
+        for triple in TARGETS:
+            for tool in ("cpython", "uv", "gluon"):
+                self.assertEqual(lock.tool(tool, TARGETS[triple]).target, triple)
+        for package in lock.packages.values():
+            self.assertTrue(package.check.is_file(), package.name)
+            self.assertTrue(package.sdist.url.endswith(f"-{package.version}.tar.gz"), package.sdist.url)
+
+    def rewritten(self, change) -> Path:
+        document = json.loads(LOCK.read_text())
+        change(document["inputs"])
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "wheels.lock.json"
+        path.write_text(json.dumps(document))
+        return path
+
+    def test_a_target_without_a_tool_pin_is_rejected(self) -> None:
+        path = self.rewritten(lambda inputs: inputs.remove(
+            next(item for item in inputs if item["name"] == "uv-aarch64-apple-darwin")))
+        with self.assertRaises(WheelLaneError):
+            load_lock(path)
+
+    def test_an_sdist_without_a_recipe_is_rejected(self) -> None:
+        def add(inputs: list[dict]) -> None:
+            sdist = dict(next(item for item in inputs if item.get("package") == "numpy"))
+            inputs.append({**sdist, "name": "sdist-unknown", "package": "unknown"})
+        with self.assertRaises(WheelLaneError):
+            load_lock(self.rewritten(add))
+
+
+if __name__ == "__main__":
+    unittest.main()

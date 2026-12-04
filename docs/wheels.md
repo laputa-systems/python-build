@@ -1,0 +1,119 @@
+# Wheel lane
+
+The stuff PyPI mirror serves the fleet's Python packages for the three product
+targets. Upstream PyPI publishes no cp315 wheel for some locked releases on
+some targets, usually musl, and the mirror does not build source archives
+itself. This lane builds those wheels from the pinned upstream sdist with the
+released product interpreter and the product toolchain, checks every binary
+against the target's runtime contract, and runs each wheel on its native
+target. The mirror then publishes them with `stuff publish pypi
+--built-wheel`. The owner chose this lane over `--allow-sdist` on 2026-12-04
+(stuff STUF-153).
+
+The lane does not change the product: it consumes a released interpreter
+archive and builds nothing into it.
+
+## Inputs
+
+`wheels/wheels.lock.json` is a sources lock. Each tool input names its `tool`
+and `target`, and each sdist names its `package`:
+
+| Tool | Source | Use |
+| --- | --- | --- |
+| `cpython` | this repository's release archive for the target | builds the wheel, then runs it in the check |
+| `uv` | Astral's release binary | PEP 517 frontend and installer; the product ships no pip or venv |
+| `gluon` | laputa-systems/gluon release | the owned Ninja executor for Meson builds |
+| `rust` | Rust nightly 2026-09-15, macOS only | Rust extensions on macOS; Linux uses the backend image's identical nightly |
+
+`wheels/build-constraints.txt` pins every build requirement with hashes, and
+the build passes `--require-hashes`, so a backend that asks for an unpinned
+distribution fails. Regenerate it after editing `wheels/build-constraints.in`:
+
+```sh
+uv pip compile --no-config --default-index https://pypi.org/simple \
+  wheels/build-constraints.in --universal --python-version 3.15 \
+  --generate-hashes --no-header -o wheels/build-constraints.txt
+```
+
+`buildsys/wheels.py` holds one `Recipe` per package: config settings per
+target family, whether it compiles Rust, and the extra requirements its check
+installs. numpy builds without BLAS on Linux (its bundled LAPACK) and against
+Accelerate on macOS, so no BLAS library enters the lane.
+
+## Build environment
+
+Linux wheels build inside the backend's locked toolchain image
+(`backend/Dockerfile.linux`): the product's Alpine userspace and
+llvm-prebuilt-musl clang with lld, static libc++, compiler-rt and no GCC, plus
+the Rust nightly with `rust-src`. Rust extensions rebuild `std` with
+`llvm-libunwind` and the dynamic CRT, as the product's own Rust extensions do,
+so no wheel needs `libgcc_s`. The link hides static runtime symbols with
+`--exclude-libs,ALL`. The macOS wheel builds natively with the locked official
+LLVM and the Xcode SDK.
+
+Each target compiles at its product CPU baseline. macOS wheels set
+`MACOSX_DEPLOYMENT_TARGET=15.0`, because the mirror selects macOS arm64 wheels
+tagged at most `macosx_15_0`; the binaries run on the product's macOS 27.
+
+The released archive's pkg-config files still carry the builder's absolute
+prefix, so Meson cannot find `Python.h` through them. The lane rewrites their
+`prefix` to `${pcfiledir}/../..` in its extracted copy; the roadmap tracks the
+packaging fix that removes this step.
+
+## Binary contract
+
+Before a wheel is tagged, every ELF or Mach-O image in it must pass:
+
+- Linux: an ELF64 image for the target machine whose `DT_NEEDED` entries are
+  `libc.musl-<arch>.so.1` or a library shipped in the wheel, with `$ORIGIN`
+  search paths only and no GCC-compiled object.
+- macOS: an arm64-only image that links only `/usr/lib`, `/System/Library`,
+  or a library shipped in the wheel, with a deployment target of at most 15.0.
+
+The wheel is then retagged `musllinux_1_2_<arch>` or `macosx_15_0_arm64` and
+written to `dist/wheels/<target>/`.
+
+## Commands
+
+```sh
+python3 build/wheels.py fetch --target x86_64-unknown-linux-musl
+python3 build/wheels.py build --target x86_64-unknown-linux-musl --jobs 24
+python3 build/wheels.py check --target x86_64-unknown-linux-musl
+python3 build/wheels.py build --target aarch64-apple-darwin --package numpy --jobs 6
+```
+
+`--package` selects packages; without it every locked package builds.
+Linux targets need a native Docker daemon and the backend toolchain image's
+inputs in the Git common root (`python3 build.py fetch --target <triple>`
+there). Build x86-64 on an x86-64 Linux host and aarch64 natively; never under
+emulation.
+
+`check` installs each wheel and its check requirements into a fresh uv
+environment of the released interpreter and runs `wheels/checks/<package>.py`
+with `-I`. Linux checks run in the bare locked Alpine image, which carries
+musl and no GCC runtime, so a wheel that needs anything else fails there.
+
+## Publish
+
+Copy the checked wheels of all three targets to the publishing host and
+publish them with the release they belong to:
+
+```sh
+stuff publish pypi numpy==2.3.5 \
+  --built-wheel numpy-2.3.5-cp315-cp315-musllinux_1_2_x86_64.whl \
+  --built-wheel numpy-2.3.5-cp315-cp315-musllinux_1_2_aarch64.whl \
+  --built-wheel numpy-2.3.5-cp315-cp315-macosx_15_0_arm64.whl
+```
+
+The publisher validates them again: statically for every target and by
+installing and importing on its own.
+
+## Add a package
+
+1. Pin the sdist in `wheels/wheels.lock.json` (`package`, `version`, `url`,
+   `sha256`, `size`, `license`, role `source`).
+2. Add its `Recipe` to `RECIPES` and a check at
+   `wheels/checks/<package>.py` that exercises its native code.
+3. Add new build backends to `wheels/build-constraints.in` and regenerate the
+   constraints.
+4. Build and check it on all three targets, then publish.

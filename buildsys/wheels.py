@@ -21,7 +21,12 @@ from pathlib import Path, PurePosixPath
 
 from buildlib.locks import Input
 
-from .elf import compiler_comment_report, dynamic_tags, forbidden_runtime_libraries, machine_report
+from .elf import (
+    compiler_comment_report,
+    dynamic_tags,
+    forbidden_runtime_libraries,
+    machine_report,
+)
 from .inputs import InputError, locked_inputs
 from .targets import TARGETS, Target
 
