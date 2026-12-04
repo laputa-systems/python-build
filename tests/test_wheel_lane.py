@@ -15,6 +15,7 @@ from buildsys.wheels import (
     LOCK,
     MACOS_DEPLOYMENT_TARGET,
     RECIPES,
+    TOOLS,
     WheelLaneError,
     elf_problems,
     load_lock,
@@ -185,11 +186,17 @@ class LockTests(unittest.TestCase):
         lock = load_lock()
         self.assertEqual(set(lock.packages), set(RECIPES))
         for triple in TARGETS:
-            for tool in ("cpython", "uv", "gluon"):
+            for tool in TOOLS:
                 self.assertEqual(lock.tool(tool, TARGETS[triple]).target, triple)
         for package in lock.packages.values():
             self.assertTrue(package.check.is_file(), package.name)
             self.assertTrue(package.sdist.url.endswith(f"-{package.version}.tar.gz"), package.sdist.url)
+            self.assertTrue(all(patch.is_file() for patch in package.patches), package.name)
+        self.assertEqual(
+            sorted(item.extra["filename"] for item in lock.packages["matplotlib"].wraps),
+            ["freetype-2.14.3.tar.xz", "harfbuzz-14.1.0.tar.xz", "libraqm-0.10.5.tar.gz",
+             "qhull-8.0.2.tgz", "sheenbidi-3.0.0.tar.gz"],
+        )
 
     def rewritten(self, change) -> Path:
         document = json.loads(LOCK.read_text())
@@ -205,6 +212,17 @@ class LockTests(unittest.TestCase):
             next(item for item in inputs if item["name"] == "uv-aarch64-apple-darwin")))
         with self.assertRaises(WheelLaneError):
             load_lock(path)
+
+    def test_meson_wrap_sources_belong_to_a_meson_recipe_and_name_their_file(self) -> None:
+        def wrap_for(package: str, **changes: object):
+            def add(inputs: list[dict]) -> None:
+                wrap = dict(next(item for item in inputs if item.get("wrap") == "qhull"))
+                inputs.append({**wrap, "name": "wrap-extra", "package": package, **changes})
+            return add
+        for change in (wrap_for("pydantic-core", filename="extra.tgz"), wrap_for("matplotlib", filename="qhull-8.0.2.tgz"),
+                       wrap_for("matplotlib", filename="../qhull.tgz"), wrap_for("matplotlib", target="aarch64-apple-darwin")):
+            with self.assertRaises(WheelLaneError):
+                load_lock(self.rewritten(change))
 
     def test_an_sdist_without_a_recipe_is_rejected(self) -> None:
         def add(inputs: list[dict]) -> None:

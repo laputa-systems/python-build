@@ -35,13 +35,14 @@ from .targets import TARGETS, Target
 REPO = Path(__file__).resolve().parent.parent
 LOCK = REPO / "wheels" / "wheels.lock.json"
 CHECKS = REPO / "wheels" / "checks"
+PATCHES = REPO / "wheels" / "patches"
 BUILD_CONSTRAINTS = REPO / "wheels" / "build-constraints.txt"
 PYPROJECT = REPO / "pyproject.toml"
 CARGO_CONFIG = REPO / ".cargo" / "config.toml"
 
 MACOS_DEPLOYMENT_TARGET = "15.0"
 MUSLLINUX_POLICY = "musllinux_1_2"
-TOOLS = ("cpython", "uv", "gluon")
+TOOLS = ("cpython", "uv", "gluon", "cmake")
 MACOS_RUST_COMPONENTS = ("cargo", "rustc", "rust-std")
 
 _WHEEL_NAME = re.compile(
@@ -67,6 +68,9 @@ class Recipe:
     macos_config_settings: tuple[str, ...] = ()
     meson: bool = False
     rust: bool = False
+    cmake: bool = False
+    environment: tuple[tuple[str, str], ...] = ()
+    patches: tuple[str, ...] = ()
     check_requires: tuple[str, ...] = ()
 
     def config_settings(self, target: Target) -> tuple[str, ...]:
@@ -81,6 +85,9 @@ RECIPES: dict[str, Recipe] = {
     ),
     "pydantic-core": Recipe(rust=True, check_requires=("pydantic==2.13.5",)),
     "llguidance": Recipe(rust=True),
+    "cohere-melody": Recipe(rust=True, environment=(("PYO3_USE_ABI3_FORWARD_COMPATIBILITY", "1"),)),
+    "sentencepiece": Recipe(cmake=True, patches=("sentencepiece-0.2.3-without-openmp.patch",)),
+    "matplotlib": Recipe(meson=True),
 }
 
 
@@ -90,10 +97,15 @@ class LanePackage:
     version: str
     sdist: Input
     recipe: Recipe
+    wraps: tuple[Input, ...] = ()
 
     @property
     def check(self) -> Path:
         return CHECKS / f"{self.name}.py"
+
+    @property
+    def patches(self) -> list[Path]:
+        return [PATCHES / name for name in self.recipe.patches]
 
     @property
     def requirement(self) -> str:
@@ -140,6 +152,7 @@ def load_lock(path: Path = LOCK) -> LaneLock:
     tools: dict[tuple[str, str], Input] = {}
     macos_rust: list[Input] = []
     packages: dict[str, LanePackage] = {}
+    wraps: dict[str, list[Input]] = {}
     for item in inputs:
         tool = item.extra.get("tool")
         package = item.extra.get("package")
@@ -155,6 +168,13 @@ def load_lock(path: Path = LOCK) -> LaneLock:
             if (tool, item.target) in tools:
                 raise WheelLaneError(f"{path}: {tool} is pinned twice for {item.target}")
             tools[(tool, item.target)] = item
+        elif "wrap" in item.extra:
+            filename = item.extra.get("filename")
+            if not isinstance(filename, str) or PurePosixPath(filename).name != filename:
+                raise WheelLaneError(f"{path}: {item.name}: a Meson wrap source needs the wrap's source_filename")
+            if item.role != "source" or item.target is not None:
+                raise WheelLaneError(f"{path}: {item.name}: a Meson wrap source is a target-independent source")
+            wraps.setdefault(package, []).append(item)
         else:
             if package != canonical_name(package):
                 raise WheelLaneError(f"{path}: {item.name}: {package!r} is not a canonical name")
@@ -175,6 +195,17 @@ def load_lock(path: Path = LOCK) -> LaneLock:
     unpinned = sorted(set(RECIPES) - set(packages))
     if unpinned:
         raise WheelLaneError(f"{path}: recipes without an sdist pin: {unpinned}")
+    for package, sources in wraps.items():
+        if package not in packages or not packages[package].recipe.meson:
+            raise WheelLaneError(f"{path}: Meson wrap sources for {package}, which has no Meson recipe")
+        filenames = [item.extra["filename"] for item in sources]
+        if len(set(filenames)) != len(filenames):
+            raise WheelLaneError(f"{path}: {package} pins a Meson wrap source twice")
+        lane = packages[package]
+        packages[package] = LanePackage(lane.name, lane.version, lane.sdist, lane.recipe, tuple(sources))
+    unpatched = [str(patch) for package in packages.values() for patch in package.patches if not patch.is_file()]
+    if unpatched:
+        raise WheelLaneError(f"missing recipe patches: {unpatched}")
     absent = [package.name for package in packages.values() if not package.check.is_file()]
     if absent:
         raise WheelLaneError(f"no native-target check for {absent} in {CHECKS}")

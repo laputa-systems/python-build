@@ -110,6 +110,42 @@
       "purpose": "the owned Ninja executor for Meson builds"
     },
     {
+      "name": "cmake-x86_64-unknown-linux-musl",
+      "tool": "cmake",
+      "version": "4.4.5",
+      "url": "https://github.com/laputa-systems/cmake-build/releases/download/release-973009dec3f690c9d41122d27c6e8f93ef7f7e70/cmake-4.4.5-x86_64-unknown-linux-musl.tar.xz",
+      "sha256": "60e75652165f81c38d6db1d3dec2f173cf1529df85c185899f5e7a47fc0e1892",
+      "size": 20747536,
+      "role": "build-source",
+      "target": "x86_64-unknown-linux-musl",
+      "license": "BSD-3-Clause",
+      "purpose": "the owned CMake for packages whose build runs CMake"
+    },
+    {
+      "name": "cmake-aarch64-unknown-linux-musl",
+      "tool": "cmake",
+      "version": "4.4.5",
+      "url": "https://github.com/laputa-systems/cmake-build/releases/download/release-973009dec3f690c9d41122d27c6e8f93ef7f7e70/cmake-4.4.5-aarch64-unknown-linux-musl.tar.xz",
+      "sha256": "b7dd9a8ea2420967fa63b4f8b2e1973d55e00c40f708e386622d15791219a27f",
+      "size": 19019992,
+      "role": "build-source",
+      "target": "aarch64-unknown-linux-musl",
+      "license": "BSD-3-Clause",
+      "purpose": "the owned CMake for packages whose build runs CMake"
+    },
+    {
+      "name": "cmake-aarch64-apple-darwin",
+      "tool": "cmake",
+      "version": "4.4.5",
+      "url": "https://github.com/laputa-systems/cmake-build/releases/download/release-973009dec3f690c9d41122d27c6e8f93ef7f7e70/cmake-4.4.5-aarch64-apple-darwin.tar.xz",
+      "sha256": "d1257c242d33a12bca60e0c1ac7f39b51a7f9b2eddde39b3f4b682ebdfbabb7e",
+      "size": 18839448,
+      "role": "build-source",
+      "target": "aarch64-apple-darwin",
+      "license": "BSD-3-Clause",
+      "purpose": "the owned CMake for packages whose build runs CMake"
+    },
+    {
       "name": "rust-cargo-aarch64-apple-darwin",
       "tool": "rust",
       "component": "cargo",
@@ -180,6 +216,104 @@
       "role": "source",
       "license": "MIT",
       "purpose": "upstream sdist; PyPI has no musllinux wheel for 1.9.1"
+    },
+    {
+      "name": "sdist-cohere-melody",
+      "package": "cohere-melody",
+      "version": "0.15.3",
+      "url": "https://files.pythonhosted.org/packages/62/ab/80ef37144fefcd54ffa14c8fee283fa607b40f4bd1c7ffe92f018f2a96f2/cohere_melody-0.15.3.tar.gz",
+      "sha256": "9cc13cca042243cbf76dbe7dc9345b0a7c6c25ad3a796caada0cdda56d425823",
+      "size": 9684114,
+      "role": "source",
+      "license": "MIT",
+      "purpose": "upstream sdist; PyPI has no cp315 wheel for 0.15.3, whose pyo3 0.27.2 predates CPython 3.15"
+    },
+    {
+      "name": "sdist-sentencepiece",
+      "package": "sentencepiece",
+      "version": "0.2.3",
+      "url": "https://files.pythonhosted.org/packages/54/83/0664683546ffca8e36653d39d6217c361d931953f40ce28210b56927a9b6/sentencepiece-0.2.3.tar.gz",
+      "sha256": "21618ad31f0453a1ebf5ec58defed99758d54af0b670546ecac639ddd8b86fbd",
+      "size": 3751846,
+      "role": "source",
+      "license": "Apache-2.0",
+      "purpose": "upstream sdist; PyPI has no musllinux wheel for 0.2.3"
+    },
+    {
+      "name": "sdist-matplotlib",
+      "package": "matplotlib",
+      "version": "3.11.2",
+      "url": "https://files.pythonhosted.org/packages/e7/c8/9aa712a0afb882649424dd8de8ad9aa6235e796e84c6052e8f6dc1598d0d/matplotlib-3.11.2.tar.gz",
+      "sha256": "cec596316640f2b394b8f0daa0ea61a8eae82d017b620b9f202befb972a59ea4",
+      "size": 32660610,
+      "role": "source",
+      "license": "LicenseRef-Matplotlib",
+      "purpose": "upstream sdist; PyPI has no cp315 musllinux aarch64 wheel for 3.11.2"
+    },
+    {
+      "name": "matplotlib-wrap-freetype2",
+      "package": "matplotlib",
+      "wrap": "freetype2",
+      "filename": "freetype-2.14.3.tar.xz",
+      "version": "2.14.3",
+      "url": "https://download.savannah.nongnu.org/releases/freetype/freetype-2.14.3.tar.xz",
+      "sha256": "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f",
+      "size": 2670220,
+      "role": "source",
+      "license": "FTL OR GPL-2.0-or-later",
+      "purpose": "matplotlib 3.11.2's freetype2 Meson subproject, served from the package cache instead of downloaded at build time"
+    },
+    {
+      "name": "matplotlib-wrap-harfbuzz",
+      "package": "matplotlib",
+      "wrap": "harfbuzz",
+      "filename": "harfbuzz-14.1.0.tar.xz",
+      "version": "14.1.0",
+      "url": "https://github.com/harfbuzz/harfbuzz/releases/download/14.1.0/harfbuzz-14.1.0.tar.xz",
+      "sha256": "ee0eb3a1da2c5a28147f12dff55f6c7d60aeeeb29ac7ef334eabe84c8476c105",
+      "size": 19499908,
+      "role": "source",
+      "license": "MIT-Modern-Variant",
+      "purpose": "matplotlib 3.11.2's harfbuzz Meson subproject, served from the package cache instead of downloaded at build time"
+    },
+    {
+      "name": "matplotlib-wrap-libraqm",
+      "package": "matplotlib",
+      "wrap": "libraqm",
+      "filename": "libraqm-0.10.5.tar.gz",
+      "version": "0.10.5",
+      "url": "https://github.com/HOST-Oman/libraqm/archive/v0.10.5/libraqm-0.10.5.tar.gz",
+      "sha256": "7f3dd21b4b3bd28a36f2c911d31d91a9d69341697713923ef1aac65d56ebcafd",
+      "size": 301815,
+      "role": "source",
+      "license": "MIT",
+      "purpose": "matplotlib 3.11.2's libraqm Meson subproject, served from the package cache instead of downloaded at build time"
+    },
+    {
+      "name": "matplotlib-wrap-qhull",
+      "package": "matplotlib",
+      "wrap": "qhull",
+      "filename": "qhull-8.0.2.tgz",
+      "version": "8.0.2",
+      "url": "https://github.com/qhull/qhull/archive/v8.0.2/qhull-8.0.2.tar.gz",
+      "sha256": "8774e9a12c70b0180b95d6b0b563c5aa4bea8d5960c15e18ae3b6d2521d64f8b",
+      "size": 1307301,
+      "role": "source",
+      "license": "Qhull",
+      "purpose": "matplotlib 3.11.2's qhull Meson subproject, served from the package cache instead of downloaded at build time"
+    },
+    {
+      "name": "matplotlib-wrap-sheenbidi",
+      "package": "matplotlib",
+      "wrap": "sheenbidi",
+      "filename": "sheenbidi-3.0.0.tar.gz",
+      "version": "3.0.0",
+      "url": "https://github.com/Tehreer/SheenBidi/archive/refs/tags/v3.0.0/sheenbidi-3.0.0.tar.gz",
+      "sha256": "86c56014034739ba39a24c23eb00323b0bf6f737354f665786015fca842af786",
+      "size": 2619896,
+      "role": "source",
+      "license": "Apache-2.0",
+      "purpose": "matplotlib 3.11.2's sheenbidi Meson subproject, served from the package cache instead of downloaded at build time"
     }
   ]
 }
