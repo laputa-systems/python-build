@@ -25,12 +25,23 @@ and `target`, and each sdist names its `package`:
 | `gluon` | laputa-systems/gluon release | the owned Ninja executor for Meson builds |
 | `rust` | Rust nightly 2026-09-15, macOS only | Rust extensions on macOS; Linux uses the backend image's identical nightly |
 
+Builds resolve from the stuff registries this repository uses: Python build
+requirements from the default index in `pyproject.toml` and crates from the
+source replacement in `.cargo/config.toml`, which the lane writes into its own
+Cargo home on every target. A build therefore needs its requirements and, for
+a Rust package, every crate in the sdist's `Cargo.lock` on stuff first:
+
+```sh
+stuff publish pypi cython==3.3.2 maturin==1.16.0 meson==1.12.1 meson-python==0.22.1 pyproject-metadata==0.12.1
+stuff publish cargo --lockfile pydantic_core-2.46.5/Cargo.lock
+```
+
 `wheels/build-constraints.txt` pins every build requirement with hashes, and
 the build passes `--require-hashes`, so a backend that asks for an unpinned
 distribution fails. Regenerate it after editing `wheels/build-constraints.in`:
 
 ```sh
-uv pip compile --no-config --default-index https://pypi.org/simple \
+uv pip compile --no-config --default-index https://pypi.17166969.xyz/current/simple/ \
   wheels/build-constraints.in --universal --python-version 3.15 \
   --generate-hashes --no-header -o wheels/build-constraints.txt
 ```
@@ -92,6 +103,8 @@ emulation.
 environment of the released interpreter and runs `wheels/checks/<package>.py`
 with `-I`. Linux checks run in the bare locked Alpine image, which carries
 musl and no GCC runtime, so a wheel that needs anything else fails there.
+Check requirements come from upstream PyPI: a requirement such as pydantic
+cannot reach stuff before the wheel it depends on is published.
 
 ## Publish
 
@@ -114,6 +127,7 @@ installing and importing on its own.
    `sha256`, `size`, `license`, role `source`).
 2. Add its `Recipe` to `RECIPES` and a check at
    `wheels/checks/<package>.py` that exercises its native code.
-3. Add new build backends to `wheels/build-constraints.in` and regenerate the
-   constraints.
+3. Add new build backends to `wheels/build-constraints.in`, publish them to
+   stuff, and regenerate the constraints. For a Rust package, publish its
+   sdist's `Cargo.lock` with `stuff publish cargo --lockfile`.
 4. Build and check it on all three targets, then publish.

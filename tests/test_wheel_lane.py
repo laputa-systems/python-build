@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import tempfile
+import tomllib
 import unittest
 import zipfile
 from pathlib import Path
@@ -16,6 +17,7 @@ from buildsys.wheels import (
     WheelLaneError,
     elf_problems,
     load_lock,
+    load_registries,
     macho_problems,
     platform_tag,
     retag,
@@ -199,6 +201,22 @@ class LockTests(unittest.TestCase):
             inputs.append({**sdist, "name": "sdist-unknown", "package": "unknown"})
         with self.assertRaises(WheelLaneError):
             load_lock(self.rewritten(add))
+
+
+class RegistriesTests(unittest.TestCase):
+    def test_lane_builds_resolve_from_the_repository_registries(self) -> None:
+        registries = load_registries()
+        self.assertEqual(registries.python_index, "https://pypi.17166969.xyz/current/simple/")
+        sources = tomllib.loads("\n".join(registries.cargo_config()))["source"]
+        self.assertEqual(sources["crates-io"], {"replace-with": "stuff"})
+        self.assertEqual(sources["stuff"], {"registry": "sparse+https://crates.17166969.xyz/current/crates-io/"})
+
+    def test_a_cargo_config_that_keeps_crates_io_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            cargo = Path(temporary) / "config.toml"
+            cargo.write_text('[source.crates-io]\nreplace-with = "missing"\n')
+            with self.assertRaises(WheelLaneError):
+                load_registries(cargo=cargo)
 
 
 if __name__ == "__main__":

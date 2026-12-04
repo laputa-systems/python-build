@@ -14,7 +14,9 @@ import base64
 import csv
 import hashlib
 import io
+import json
 import re
+import tomllib
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -34,6 +36,8 @@ REPO = Path(__file__).resolve().parent.parent
 LOCK = REPO / "wheels" / "wheels.lock.json"
 CHECKS = REPO / "wheels" / "checks"
 BUILD_CONSTRAINTS = REPO / "wheels" / "build-constraints.txt"
+PYPROJECT = REPO / "pyproject.toml"
+CARGO_CONFIG = REPO / ".cargo" / "config.toml"
 
 MACOS_DEPLOYMENT_TARGET = "15.0"
 MUSLLINUX_POLICY = "musllinux_1_2"
@@ -180,6 +184,36 @@ def platform_tag(target: Target) -> str:
     if target.is_macos:
         return f"macosx_{MACOS_DEPLOYMENT_TARGET.replace('.', '_')}_arm64"
     return f"{MUSLLINUX_POLICY}_{target.machine}"
+
+
+@dataclass(frozen=True)
+class Registries:
+    """The stuff registries this repository resolves Python and Cargo dependencies from."""
+
+    python_index: str
+    cargo_sources: dict[str, dict[str, str]]
+
+    def cargo_config(self) -> list[str]:
+        lines: list[str] = []
+        for name, settings in self.cargo_sources.items():
+            lines.append(f"[source.{json.dumps(name)}]")
+            lines.extend(f"{key} = {json.dumps(value)}" for key, value in settings.items())
+        return lines
+
+
+def load_registries(pyproject: Path = PYPROJECT, cargo: Path = CARGO_CONFIG) -> Registries:
+    indexes = tomllib.loads(pyproject.read_text()).get("tool", {}).get("uv", {}).get("index", [])
+    defaults = [index["url"] for index in indexes if index.get("default")]
+    if len(defaults) != 1:
+        raise WheelLaneError(f"{pyproject}: expected one default uv index, found {defaults}")
+    sources = tomllib.loads(cargo.read_text()).get("source", {})
+    replacement = sources.get("crates-io", {}).get("replace-with")
+    if replacement not in sources:
+        raise WheelLaneError(f"{cargo}: crates-io must be replaced by a source defined there")
+    for name, settings in sources.items():
+        if not all(isinstance(value, str) for value in settings.values()):
+            raise WheelLaneError(f"{cargo}: source {name} must hold string settings only")
+    return Registries(python_index=defaults[0], cargo_sources=sources)
 
 
 @dataclass(frozen=True)

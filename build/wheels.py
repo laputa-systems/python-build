@@ -35,10 +35,12 @@ from buildsys.wheels import (
     MACOS_DEPLOYMENT_TARGET,
     LaneLock,
     LanePackage,
+    Registries,
     WheelLaneError,
     binary_members,
     elf_problems,
     load_lock,
+    load_registries,
     macho_problems,
     platform_tag,
     retag,
@@ -49,6 +51,7 @@ CONTAINER_RUN = "/lane/run"
 CONTAINER_OUT = "/lane/out"
 LINUX_TOOL_PATH = "/opt/rust/bin:/opt/llvm/bin:/usr/local/bin:/usr/bin:/bin"
 MACOS_SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+CHECK_INDEX = "https://pypi.org/simple"
 
 
 def run_dir(target: Target) -> Path:
@@ -146,14 +149,17 @@ def rust_flags(target: Target, unwinder: Path | None) -> list[str]:
     ]
 
 
-def cargo_config(target: Target, scratch: Path, linker: str) -> Path:
+def cargo_config(target: Target, scratch: Path, linker: str, registries: Registries) -> Path:
     home = fresh(scratch / "cargo-home")
     unwinder = None
     if not target.is_macos:
         unwinder = fresh(scratch / "unwinder")
         shutil.copy2(Path("/opt/llvm/lib/libunwind.a"), unwinder / "libunwind.a")
     flags = ", ".join(f'"{flag}"' for flag in rust_flags(target, unwinder))
-    config = [f'[target.{target.triple}]', f'linker = "{linker}"', f"rustflags = [{flags}]"]
+    config = [
+        f'[target.{target.triple}]', f'linker = "{linker}"', f"rustflags = [{flags}]",
+        *registries.cargo_config(),
+    ]
     if not target.is_macos:
         config = [
             "[unstable]",
@@ -166,7 +172,14 @@ def cargo_config(target: Target, scratch: Path, linker: str) -> Path:
 
 
 def build_environment(
-    lock: LaneLock, target: Target, scratch: Path, tools: Path, jobs: int, *, rust: bool
+    lock: LaneLock,
+    registries: Registries,
+    target: Target,
+    scratch: Path,
+    tools: Path,
+    jobs: int,
+    *,
+    rust: bool,
 ) -> dict[str, str]:
     environment = {
         "HOME": str(fresh(scratch / "home")),
@@ -210,7 +223,7 @@ def build_environment(
         })
         linker = "clang"
     if rust:
-        environment["CARGO_HOME"] = str(cargo_config(target, scratch, linker))
+        environment["CARGO_HOME"] = str(cargo_config(target, scratch, linker, registries))
         environment["CARGO_BUILD_TARGET"] = target.triple
         if target.is_macos:
             path.insert(1, str(install_macos_rust(lock, scratch / "rust-toolchain")))
@@ -220,6 +233,7 @@ def build_environment(
 
 def compile_package(target: Target, package: LanePackage, run: Path, out: Path, jobs: int) -> Path:
     lock = load_lock()
+    registries = load_registries()
     scratch = fresh(run / "scratch" / package.name)
     logs = run / "logs"
     logs.mkdir(parents=True, exist_ok=True)
@@ -236,12 +250,13 @@ def compile_package(target: Target, package: LanePackage, run: Path, out: Path, 
     command = [
         str(tools / "uv"), "build", "--wheel", "--no-config",
         "--python", str(python),
+        "--default-index", registries.python_index,
         "--build-constraints", str(BUILD_CONSTRAINTS), "--require-hashes",
         "--out-dir", str(raw),
         *(argument for setting in settings for argument in ("--config-setting", setting)),
         str(sdist),
     ]
-    environment = build_environment(lock, target, scratch, tools, jobs, rust=package.recipe.rust)
+    environment = build_environment(lock, registries, target, scratch, tools, jobs, rust=package.recipe.rust)
     log = logs / f"{package.name}.log"
     print(f"build   {package.requirement} for {target.triple} (log {log})", flush=True)
     with log.open("w") as handle:
@@ -379,6 +394,7 @@ def check_script(packages: list[tuple[LanePackage, str]], python: str, uv: str, 
         venv = f"{scratch}/venv-{package.name}"
         install = [
             uv, "pip", "install", "--quiet", "--no-config", "--only-binary", ":all:",
+            "--default-index", CHECK_INDEX,
             "--python", f"{venv}/bin/python", f"{wheels}/{wheel}", *package.recipe.check_requires,
         ]
         lines.extend([
