@@ -80,6 +80,7 @@ RECIPES: dict[str, Recipe] = {
         macos_config_settings=("setup-args=-Dblas=accelerate", "setup-args=-Dlapack=accelerate"),
     ),
     "pydantic-core": Recipe(rust=True, check_requires=("pydantic==2.13.5",)),
+    "llguidance": Recipe(rust=True),
 }
 
 
