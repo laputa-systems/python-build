@@ -240,6 +240,45 @@
       "purpose": "upstream sdist; PyPI has no musllinux wheel for 0.2.3"
     },
     {
+      "name": "sentencepiece-fetchcontent-abseil-cpp",
+      "package": "sentencepiece",
+      "cache_path": "abseil-cpp",
+      "unpack": true,
+      "version": "20260817.0",
+      "url": "https://github.com/abseil/abseil-cpp/releases/download/20260817.0/abseil-cpp-20260817.0.tar.gz",
+      "sha256": "f7e05179df39c45434cad433f5783840bb3788ef322976f9138bc6b72b3a107d",
+      "size": 2430876,
+      "role": "source",
+      "license": "Apache-2.0",
+      "purpose": "sentencepiece 0.2.3's abseil-cpp FetchContent dependency (GIT_TAG 20260817.0), the tag's release archive"
+    },
+    {
+      "name": "sentencepiece-fetchcontent-protobuf",
+      "package": "sentencepiece",
+      "cache_path": "protobuf",
+      "unpack": true,
+      "version": "36.2",
+      "url": "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protobuf-36.2.tar.gz",
+      "sha256": "3d9642a662d10e68ebae5e53f14dcce5105684212d5078f8e0d47d1ab3ae6b64",
+      "size": 7339736,
+      "role": "source",
+      "license": "BSD-3-Clause",
+      "purpose": "sentencepiece 0.2.3's protobuf FetchContent dependency (GIT_TAG v36.2), the tag's release archive"
+    },
+    {
+      "name": "sentencepiece-fetchcontent-flatbuffers",
+      "package": "sentencepiece",
+      "cache_path": "flatbuffers",
+      "unpack": true,
+      "version": "25.12.19-2026-02-06-03fffb2",
+      "url": "https://github.com/google/flatbuffers/archive/refs/tags/v25.12.19-2026-02-06-03fffb2.tar.gz",
+      "sha256": "ccbce58684691de1e7d51f5e87786266b37d06ab66e9dfe2d0ec106fe50aace0",
+      "size": 2375289,
+      "role": "source",
+      "license": "Apache-2.0",
+      "purpose": "sentencepiece 0.2.3's flatbuffers FetchContent dependency (GIT_TAG v25.12.19-2026-02-06-03fffb2), GitHub's archive of the tag"
+    },
+    {
       "name": "sdist-matplotlib",
       "package": "matplotlib",
       "version": "3.11.2",

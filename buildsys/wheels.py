@@ -87,7 +87,11 @@ RECIPES: dict[str, Recipe] = {
     "pydantic-core": Recipe(rust=True, check_requires=("pydantic==2.13.5",)),
     "llguidance": Recipe(rust=True),
     "cohere-melody": Recipe(rust=True, environment=(("PYO3_USE_ABI3_FORWARD_COMPATIBILITY", "1"),)),
-    "sentencepiece": Recipe(cmake=True, patches=("sentencepiece-0.2.3-without-openmp.patch",)),
+    "sentencepiece": Recipe(
+        cmake=True,
+        patches=("sentencepiece-0.2.3-without-openmp.patch", "sentencepiece-0.2.3-pinned-dependencies.patch"),
+        source_cache="SPM_FETCHCONTENT_SOURCES",
+    ),
     "matplotlib": Recipe(meson=True, source_cache="MESON_PACKAGE_CACHE_DIR"),
 }
 
@@ -183,6 +187,8 @@ def load_lock(path: Path = LOCK) -> LaneLock:
                 raise WheelLaneError(f"{path}: {item.name}: cache_path must be a relative path inside the source cache")
             if item.role != "source" or item.target not in (None, *TARGETS):
                 raise WheelLaneError(f"{path}: {item.name}: a cached source is a source for every target or one lane target")
+            if not isinstance(item.extra.get("unpack", False), bool):
+                raise WheelLaneError(f"{path}: {item.name}: unpack must be true or false")
             cached.setdefault(package, []).append(item)
         else:
             if package != canonical_name(package):

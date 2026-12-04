@@ -57,8 +57,10 @@ A package whose build downloads files while it configures names, in its
 recipe's `source_cache`, the environment variable its build reads a download
 cache from. The lock pins each download as an input with the package's
 `package` and its path inside that cache in `cache_path`, for every target or
-for one `target`. The lane copies the target's downloads into a fresh
-directory and points the variable at it. A Meson recipe also gets
+for one `target`; `"unpack": true` unpacks an archive's single top-level
+directory to that path instead of copying the file. The lane fills a fresh
+directory with the target's downloads and points the variable at it. A Meson
+recipe also gets
 `--wrap-mode=nodownload`, so Meson checks each archive against the wrap's
 `source_hash` and fails instead of fetching a subproject the lock lacks.
 matplotlib's `MESON_PACKAGE_CACHE_DIR` holds its five subprojects: freetype,
@@ -77,7 +79,10 @@ Package notes:
 - sentencepiece 0.2.3 links GCC's `libgomp` on Linux, and the owned LLVM
   ships no `libomp`. Its patch builds the library and the extension without
   OpenMP, which upstream's CMake supports: unigram training builds its suffix
-  array on one thread, and encoding and decoding are unchanged.
+  array on one thread, and encoding and decoding are unchanged. Its CMake
+  build clones abseil-cpp, protobuf and flatbuffers by Git tag; a second
+  patch builds them from the lock's unpacked release archives in
+  `SPM_FETCHCONTENT_SOURCES` with FetchContent disconnected.
 
 ## Build environment
 

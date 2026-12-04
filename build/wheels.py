@@ -257,10 +257,17 @@ def build_environment(
 
 def source_cache(package: LanePackage, target: Target, destination: Path) -> Path:
     fresh(destination)
+    unpacked = fresh(destination.with_name(f"{destination.name}-unpacked"))
     for item in package.cached_sources_for(target):
         path = destination / item.extra["cache_path"]
         path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(cache().require(item), path)
+        if not item.extra.get("unpack", False):
+            shutil.copyfile(cache().require(item), path)
+            continue
+        roots = list(safe_extract(cache().require(item), unpacked / item.name).iterdir())
+        if len(roots) != 1 or not roots[0].is_dir():
+            raise WheelLaneError(f"{item.name}: the archive must hold one top-level directory, found {roots}")
+        roots[0].rename(path)
     return destination
 
 

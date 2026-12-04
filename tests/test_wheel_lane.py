@@ -1,8 +1,11 @@
 import base64
 import csv
 import hashlib
+import importlib.util
 import io
 import json
+import sys
+import tarfile
 import tempfile
 import tomllib
 import unittest
@@ -16,6 +19,9 @@ from buildsys.wheels import (
     MACOS_DEPLOYMENT_TARGET,
     RECIPES,
     TOOLS,
+    Input,
+    LanePackage,
+    Recipe,
     WheelLaneError,
     elf_problems,
     load_lock,
@@ -26,6 +32,11 @@ from buildsys.wheels import (
 )
 
 DIST_INFO = "demo-1.0.dist-info"
+REPO = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("wheel_lane_driver", REPO / "build" / "wheels.py")
+DRIVER = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = DRIVER
+SPEC.loader.exec_module(DRIVER)
 
 
 def _record_hash(data: bytes) -> str:
@@ -272,3 +283,52 @@ class RegistriesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SourceCacheTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.files: dict[str, Path] = {}
+
+    def cached(self, name: str, cache_path: str, payload: Path, **extra: object) -> Input:
+        self.files[name] = payload
+        sha256 = hashlib.sha256(payload.read_bytes()).hexdigest()
+        return Input(name=name, version="1.0", sha256=sha256, urls=(f"https://example.invalid/{payload.name}",),
+                     size=payload.stat().st_size, role="source", target=extra.pop("target", None),
+                     extra={"package": "demo", "cache_path": cache_path, **extra})
+
+    def archive(self, name: str, members: dict[str, bytes]) -> Path:
+        path = self.root / name
+        with tarfile.open(path, "w:gz") as archive:
+            for member, data in members.items():
+                info = tarfile.TarInfo(member)
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+        return path
+
+    def build(self, sources: list[Input], target: str) -> Path:
+        package = LanePackage("demo", "1.0", sources[0], Recipe(source_cache="DEMO_CACHE"), tuple(sources))
+        cache = mock.Mock()
+        cache.require.side_effect = lambda item: self.files[item.name]
+        with mock.patch.object(DRIVER, "cache", return_value=cache):
+            return DRIVER.source_cache(package, TARGETS[target], self.root / "run" / "source-cache")
+
+    def test_downloads_land_at_their_cache_path_and_archives_unpack_without_their_top_directory(self) -> None:
+        plain = self.root / "ippicv.tgz"
+        plain.write_bytes(b"prebuilt")
+        tree = self.archive("dep-1.0.tar.gz", {"dep-1.0/CMakeLists.txt": b"project(dep)\n"})
+        sources = [self.cached("plain", "ippicv/0123-ippicv.tgz", plain, target="x86_64-unknown-linux-musl"),
+                   self.cached("tree", "dep", tree, unpack=True)]
+        x86 = self.build(sources, "x86_64-unknown-linux-musl")
+        self.assertEqual((x86 / "ippicv" / "0123-ippicv.tgz").read_bytes(), b"prebuilt")
+        self.assertEqual((x86 / "dep" / "CMakeLists.txt").read_bytes(), b"project(dep)\n")
+        aarch64 = self.build(sources, "aarch64-unknown-linux-musl")
+        self.assertFalse((aarch64 / "ippicv").exists())
+        self.assertTrue((aarch64 / "dep" / "CMakeLists.txt").is_file())
+
+    def test_an_unpacked_archive_needs_one_top_level_directory(self) -> None:
+        tree = self.archive("loose.tar.gz", {"a/CMakeLists.txt": b"", "b/CMakeLists.txt": b""})
+        with self.assertRaises(WheelLaneError):
+            self.build([self.cached("loose", "dep", tree, unpack=True)], "x86_64-unknown-linux-musl")
