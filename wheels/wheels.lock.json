@@ -372,19 +372,6 @@
       "target": "x86_64-unknown-linux-musl",
       "license": "LicenseRef-Intel-Simplified-Software-License",
       "purpose": "OpenCV 5.1.0's Intel IPP ICV download for x86-64 Linux (MD5 78f38db04a4d8f08f7d715a5c976347b), served from its download cache"
-    },
-    {
-      "name": "opencv-python-kleidicv",
-      "package": "opencv-python",
-      "cache_path": "kleidicv/77bb081492b2aa68033d7a848987252b-kleidicv-26.09.tar.gz",
-      "version": "26.09",
-      "url": "https://gitlab.arm.com/kleidi/kleidicv/-/archive/26.09/kleidicv-26.09.tar.gz",
-      "sha256": "9b18ee6c4ce17ea936c4c4aaea2638e8cd6b072a10eb801011a7aa93e14f877d",
-      "size": 656294,
-      "role": "source",
-      "target": "aarch64-unknown-linux-musl",
-      "license": "Apache-2.0",
-      "purpose": "OpenCV 5.1.0's KleidiCV HAL download for AArch64 (MD5 77bb081492b2aa68033d7a848987252b), served from its download cache"
     }
   ]
 }
