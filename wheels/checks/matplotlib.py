@@ -3,9 +3,8 @@ import matplotlib
 matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
-import matplotlib.tri as tri
 import numpy as np
-from matplotlib import ft2font
+from matplotlib import ft2font, tri
 
 assert matplotlib.__version__ == "3.11.2", matplotlib.__version__
 assert ft2font.__freetype_version__ == "2.14.3", ft2font.__freetype_version__
