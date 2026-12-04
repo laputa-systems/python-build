@@ -7,10 +7,10 @@ words = [f"{stem}{suffix}" for stem in ("token", "piece", "model", "trainer", "c
 sentences = [" ".join(words[i:] + words[:i]) for i in range(len(words))] * 20
 model = io.BytesIO()
 spm.SentencePieceTrainer.train(
-    sentence_iterator=iter(sentences), model_writer=model, vocab_size=60, model_type="unigram", num_threads=2
+    sentence_iterator=iter(sentences), model_writer=model, vocab_size=32, model_type="unigram", num_threads=2
 )
 processor = spm.SentencePieceProcessor(model_proto=model.getvalue())
-assert processor.get_piece_size() == 60, processor.get_piece_size()
+assert processor.get_piece_size() == 32, processor.get_piece_size()
 text = "tokens pieced modeling trainers"
 ids = processor.encode(text)
 assert ids and processor.decode(ids) == text, (ids, processor.decode(ids))
