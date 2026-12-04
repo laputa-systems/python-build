@@ -1,21 +1,22 @@
 --- a/build_bundled.sh
 +++ b/build_bundled.sh
-@@ -14,12 +14,17 @@
+@@ -14,12 +14,18 @@
    exit 1
  fi
  
 -NPROC=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 +NPROC=${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}
 +SOURCES=${SPM_FETCHCONTENT_SOURCES:?set SPM_FETCHCONTENT_SOURCES to the pinned abseil-cpp, protobuf and flatbuffers sources}
++mkdir -p ${BUILD_DIR}/_deps ${BUILD_DIR}/third_party
++cp -R "${SOURCES}/abseil-cpp" ${BUILD_DIR}/_deps/abseil-cpp-src
++cp -R "${SOURCES}/protobuf" ${BUILD_DIR}/_deps/protobuf-src
++cp -R "${SOURCES}/flatbuffers" ${BUILD_DIR}/third_party/flatbuffers-src
  cmake ${SRC_DIR} -B ${BUILD_DIR} \
    -DSPM_ENABLE_SHARED=OFF \
    -DSPM_ENABLE_LITE=OFF \
    -DSPM_DISABLE_EMBEDDED_DATA=ON \
    -DCMAKE_DISABLE_FIND_PACKAGE_OpenMP=ON \
 +  -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
-+  -DFETCHCONTENT_SOURCE_DIR_ABSEIL-CPP=${SOURCES}/abseil-cpp \
-+  -DFETCHCONTENT_SOURCE_DIR_PROTOBUF=${SOURCES}/protobuf \
-+  -DFETCHCONTENT_SOURCE_DIR_FLATBUFFERS=${SOURCES}/flatbuffers \
    -DCMAKE_INSTALL_PREFIX=${INSTALL_DIR} \
    -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
    -DCMAKE_CXX_FLAGS="-fPIC -fvisibility=default -ffunction-sections -fdata-sections"
