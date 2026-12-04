@@ -1,8 +1,11 @@
 import base64
 import csv
 import hashlib
+import importlib.util
 import io
 import json
+import sys
+import tarfile
 import tempfile
 import tomllib
 import unittest
@@ -15,6 +18,10 @@ from buildsys.wheels import (
     LOCK,
     MACOS_DEPLOYMENT_TARGET,
     RECIPES,
+    TOOLS,
+    Input,
+    LanePackage,
+    Recipe,
     WheelLaneError,
     elf_problems,
     load_lock,
@@ -25,13 +32,18 @@ from buildsys.wheels import (
 )
 
 DIST_INFO = "demo-1.0.dist-info"
+REPO = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("wheel_lane_driver", REPO / "build" / "wheels.py")
+DRIVER = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = DRIVER
+SPEC.loader.exec_module(DRIVER)
 
 
 def _record_hash(data: bytes) -> str:
     return "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
 
 
-def _write_wheel(path: Path, tags: list[str]) -> None:
+def _write_wheel(path: Path, tags: list[str], *, blank_after_tags: bool = False) -> None:
     members = {
         "demo/__init__.py": b"VALUE = 1\n",
         "demo/_native.so": b"\x7fELF binary",
@@ -39,6 +51,7 @@ def _write_wheel(path: Path, tags: list[str]) -> None:
         f"{DIST_INFO}/WHEEL": (
             "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: false\n"
             + "".join(f"Tag: {tag}\n" for tag in tags)
+            + ("\n" if blank_after_tags else "")
         ).encode(),
     }
     record = io.StringIO()
@@ -85,6 +98,18 @@ class RetagTests(unittest.TestCase):
                 wheel = archive.read(f"{DIST_INFO}/WHEEL").decode()
             self.assertEqual([line for line in wheel.splitlines() if line.startswith("Tag:")],
                              ["Tag: cp315-cp315-macosx_15_0_arm64"])
+
+    def test_retag_keeps_the_tag_in_the_wheel_headers_before_a_blank_line(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "demo-1.0-cp315-cp315-linux_x86_64.whl"
+            _write_wheel(source, ["cp315-cp315-linux_x86_64"], blank_after_tags=True)
+            tagged = retag(source, "musllinux_1_2_x86_64", root / "out")
+            with zipfile.ZipFile(tagged) as archive:
+                lines = archive.read(f"{DIST_INFO}/WHEEL").decode().splitlines()
+            tag = "Tag: cp315-cp315-musllinux_1_2_x86_64"
+            self.assertIn(tag, lines)
+            self.assertLess(lines.index(tag), lines.index(""))
 
     def test_an_interrupted_retag_leaves_no_partial_wheel(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -185,11 +210,17 @@ class LockTests(unittest.TestCase):
         lock = load_lock()
         self.assertEqual(set(lock.packages), set(RECIPES))
         for triple in TARGETS:
-            for tool in ("cpython", "uv", "gluon"):
+            for tool in TOOLS:
                 self.assertEqual(lock.tool(tool, TARGETS[triple]).target, triple)
         for package in lock.packages.values():
             self.assertTrue(package.check.is_file(), package.name)
             self.assertTrue(package.sdist.url.endswith(f"-{package.version}.tar.gz"), package.sdist.url)
+            self.assertTrue(all(patch.is_file() for patch in package.patches), package.name)
+        self.assertEqual(
+            sorted(item.extra["cache_path"] for item in lock.packages["matplotlib"].cached_sources),
+            ["freetype-2.14.3.tar.xz", "harfbuzz-14.1.0.tar.xz", "libraqm-0.10.5.tar.gz",
+             "qhull-8.0.2.tgz", "sheenbidi-3.0.0.tar.gz"],
+        )
 
     def rewritten(self, change) -> Path:
         document = json.loads(LOCK.read_text())
@@ -205,6 +236,39 @@ class LockTests(unittest.TestCase):
             next(item for item in inputs if item["name"] == "uv-aarch64-apple-darwin")))
         with self.assertRaises(WheelLaneError):
             load_lock(path)
+
+    def test_cached_sources_belong_to_a_source_cache_recipe_and_stay_inside_it(self) -> None:
+        def cached_for(package: str, **changes: object):
+            def add(inputs: list[dict]) -> None:
+                cached = dict(next(item for item in inputs if item.get("cache_path") == "qhull-8.0.2.tgz"))
+                inputs.append({**cached, "name": "cached-extra", "package": package, **changes})
+            return add
+        for change in (cached_for("pydantic-core", cache_path="extra.tgz"),
+                       cached_for("matplotlib", cache_path="qhull-8.0.2.tgz"),
+                       cached_for("matplotlib", cache_path="../qhull.tgz"),
+                       cached_for("matplotlib", cache_path="/qhull.tgz"),
+                       cached_for("matplotlib", cache_path="sub//qhull.tgz"),
+                       cached_for("matplotlib", cache_path="extra.tgz", target="riscv64-unknown-linux-musl")):
+            with self.assertRaises(WheelLaneError):
+                load_lock(self.rewritten(change))
+
+    def test_a_cached_source_for_one_target_reaches_only_that_target(self) -> None:
+        def add(inputs: list[dict]) -> None:
+            cached = dict(next(item for item in inputs if item.get("cache_path") == "qhull-8.0.2.tgz"))
+            inputs.append({**cached, "name": "cached-x86", "cache_path": "x86/qhull-8.0.2.tgz",
+                           "target": "x86_64-unknown-linux-musl"})
+        package = load_lock(self.rewritten(add)).packages["matplotlib"]
+        paths = {triple: {item.extra["cache_path"] for item in package.cached_sources_for(TARGETS[triple])}
+                 for triple in TARGETS}
+        self.assertIn("x86/qhull-8.0.2.tgz", paths["x86_64-unknown-linux-musl"])
+        self.assertNotIn("x86/qhull-8.0.2.tgz", paths["aarch64-unknown-linux-musl"])
+        self.assertIn("qhull-8.0.2.tgz", paths["aarch64-unknown-linux-musl"])
+
+    def test_a_source_cache_recipe_without_cached_sources_is_rejected(self) -> None:
+        def drop(inputs: list[dict]) -> None:
+            inputs[:] = [item for item in inputs if "cache_path" not in item]
+        with self.assertRaises(WheelLaneError):
+            load_lock(self.rewritten(drop))
 
     def test_an_sdist_without_a_recipe_is_rejected(self) -> None:
         def add(inputs: list[dict]) -> None:
@@ -232,3 +296,71 @@ class RegistriesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SourceCacheTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.files: dict[str, Path] = {}
+
+    def cached(self, name: str, cache_path: str, payload: Path, **extra: object) -> Input:
+        self.files[name] = payload
+        sha256 = hashlib.sha256(payload.read_bytes()).hexdigest()
+        return Input(name=name, version="1.0", sha256=sha256, urls=(f"https://example.invalid/{payload.name}",),
+                     size=payload.stat().st_size, role="source", target=extra.pop("target", None),
+                     extra={"package": "demo", "cache_path": cache_path, **extra})
+
+    def archive(self, name: str, members: dict[str, bytes]) -> Path:
+        path = self.root / name
+        with tarfile.open(path, "w:gz") as archive:
+            for member, data in members.items():
+                info = tarfile.TarInfo(member)
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+        return path
+
+    def build(self, sources: list[Input], target: str) -> Path:
+        package = LanePackage("demo", "1.0", sources[0], Recipe(source_cache="DEMO_CACHE"), tuple(sources))
+        cache = mock.Mock()
+        cache.require.side_effect = lambda item: self.files[item.name]
+        with mock.patch.object(DRIVER, "cache", return_value=cache):
+            return DRIVER.source_cache(package, TARGETS[target], self.root / "run" / "source-cache")
+
+    def test_downloads_land_at_their_cache_path_and_archives_unpack_without_their_top_directory(self) -> None:
+        plain = self.root / "ippicv.tgz"
+        plain.write_bytes(b"prebuilt")
+        tree = self.archive("dep-1.0.tar.gz", {"dep-1.0/CMakeLists.txt": b"project(dep)\n"})
+        sources = [self.cached("plain", "ippicv/0123-ippicv.tgz", plain, target="x86_64-unknown-linux-musl"),
+                   self.cached("tree", "dep", tree, unpack=True)]
+        x86 = self.build(sources, "x86_64-unknown-linux-musl")
+        self.assertEqual((x86 / "ippicv" / "0123-ippicv.tgz").read_bytes(), b"prebuilt")
+        self.assertEqual((x86 / "dep" / "CMakeLists.txt").read_bytes(), b"project(dep)\n")
+        aarch64 = self.build(sources, "aarch64-unknown-linux-musl")
+        self.assertFalse((aarch64 / "ippicv").exists())
+        self.assertTrue((aarch64 / "dep" / "CMakeLists.txt").is_file())
+
+    def test_an_unpacked_archive_needs_one_top_level_directory(self) -> None:
+        tree = self.archive("loose.tar.gz", {"a/CMakeLists.txt": b"", "b/CMakeLists.txt": b""})
+        with self.assertRaises(WheelLaneError):
+            self.build([self.cached("loose", "dep", tree, unpack=True)], "x86_64-unknown-linux-musl")
+
+
+class LinuxBuildContainerTests(unittest.TestCase):
+    def test_the_compile_container_keeps_temporary_files_in_its_writable_run_mount(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        run = Path(directory.name) / "run"
+        target = TARGETS["aarch64-unknown-linux-musl"]
+        with mock.patch.object(DRIVER, "fetch"), \
+                mock.patch.object(DRIVER, "run_dir", return_value=run), \
+                mock.patch.object(DRIVER, "out_dir", return_value=Path(directory.name) / "out"), \
+                mock.patch.object(DRIVER, "linux_images", return_value=("toolchain", "runtime")), \
+                mock.patch.object(DRIVER, "run_container") as container:
+            DRIVER.build(mock.Mock(), target, [], 2)
+        arguments = container.call_args.args[1]
+        temporary = arguments[arguments.index("--env") + 1].removeprefix("TMPDIR=")
+        self.assertTrue(temporary.startswith(f"{DRIVER.CONTAINER_RUN}/"), temporary)
+        self.assertIn(f"type=bind,source={run},target={DRIVER.CONTAINER_RUN}", arguments)
+        self.assertTrue((run / Path(temporary).relative_to(DRIVER.CONTAINER_RUN)).is_dir())

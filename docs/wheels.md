@@ -22,7 +22,8 @@ and `target`, and each sdist names its `package`:
 | --- | --- | --- |
 | `cpython` | this repository's release archive for the target | builds the wheel, then runs it in the check |
 | `uv` | Astral's release binary | PEP 517 frontend and installer; the product ships no pip or venv |
-| `gluon` | laputa-systems/gluon release | the owned Ninja executor for Meson builds |
+| `gluon` | laputa-systems/gluon release | the owned Ninja executor for Meson and CMake builds |
+| `cmake` | laputa-systems/cmake-build release | CMake for packages whose build runs it, with gluon as its Ninja generator |
 | `rust` | Rust nightly 2026-09-15, macOS only | Rust extensions on macOS; Linux uses the backend image's identical nightly |
 
 Builds resolve from the stuff registries this repository uses: Python build
@@ -47,9 +48,41 @@ uv pip compile --no-config --default-index https://pypi.17166969.xyz/current/sim
 ```
 
 `buildsys/wheels.py` holds one `Recipe` per package: config settings per
-target family, whether it compiles Rust, and the extra requirements its check
-installs. numpy builds without BLAS on Linux (its bundled LAPACK) and against
-Accelerate on macOS, so no BLAS library enters the lane.
+target family, whether it compiles Rust or runs CMake, extra build environment
+variables, sdist patches, and the extra requirements its check installs. numpy
+builds without BLAS on Linux (its bundled LAPACK) and against Accelerate on
+macOS, so no BLAS library enters the lane.
+
+A package whose build downloads files while it configures names, in its
+recipe's `source_cache`, the environment variable its build reads a download
+cache from. The lock pins each download as an input with the package's
+`package` and its path inside that cache in `cache_path`, for every target or
+for one `target`; `"unpack": true` unpacks an archive's single top-level
+directory to that path instead of copying the file. The lane fills a fresh
+directory with the target's downloads and points the variable at it. A Meson
+recipe also gets
+`--wrap-mode=nodownload`, so Meson checks each archive against the wrap's
+`source_hash` and fails instead of fetching a subproject the lock lacks.
+matplotlib's `MESON_PACKAGE_CACHE_DIR` holds its five subprojects: freetype,
+harfbuzz, libraqm, qhull and sheenbidi.
+
+A recipe's `patches` name files in `wheels/patches/`, each with a `.md` record
+of its purpose and scope. The lane extracts the sdist, applies them with
+`patch --fuzz=0`, and builds the patched tree.
+
+Package notes:
+
+- cohere-melody 0.15.3 uses pyo3 0.27.2, which predates CPython 3.15. Its
+  recipe sets `PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1`, so pyo3 builds the
+  extension against the stable ABI of its newest supported version, which
+  3.15 runs.
+- sentencepiece 0.2.3 links GCC's `libgomp` on Linux, and the owned LLVM
+  ships no `libomp`. Its patch builds the library and the extension without
+  OpenMP, which upstream's CMake supports: unigram training builds its suffix
+  array on one thread, and encoding and decoding are unchanged. Its CMake
+  build clones abseil-cpp, protobuf and flatbuffers by Git tag; a second
+  patch builds them from the lock's unpacked release archives in
+  `SPM_FETCHCONTENT_SOURCES` with FetchContent disconnected.
 
 ## Build environment
 

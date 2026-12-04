@@ -1,0 +1,30 @@
+--- a/build_bundled.sh
++++ b/build_bundled.sh
+@@ -19,6 +19,7 @@
+   -DSPM_ENABLE_SHARED=OFF \
+   -DSPM_ENABLE_LITE=OFF \
+   -DSPM_DISABLE_EMBEDDED_DATA=ON \
++  -DCMAKE_DISABLE_FIND_PACKAGE_OpenMP=ON \
+   -DCMAKE_INSTALL_PREFIX=${INSTALL_DIR} \
+   -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+   -DCMAKE_CXX_FLAGS="-fPIC -fvisibility=default -ffunction-sections -fdata-sections"
+--- a/setup.py	2026-12-04 12:10:29
++++ b/setup.py	2026-12-04 12:10:29
+@@ -138,7 +138,7 @@
+           ['-Wl,--start-group']
+           + libs
+           + abseil_libs
+-          + ['-lgomp', '-Wl,--end-group']
++          + ['-Wl,--end-group']
+       )
+       libs.append('-Wl,--gc-sections')
+       libs.append('-Wl,--version-script=exports.txt')
+@@ -147,8 +147,6 @@
+ 
+     if sys.platform == 'linux':
+       libs.append('-Wl,-Bsymbolic')
+-      libs.append('-fopenmp')
+-      cflags.append('-fopenmp')
+ 
+     if is_gil_disabled():
+       cflags.append('-DPy_GIL_DISABLED')

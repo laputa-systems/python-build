@@ -16,9 +16,10 @@ import hashlib
 import io
 import json
 import re
+import shlex
 import tomllib
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
 from buildlib.locks import Input
@@ -35,13 +36,14 @@ from .targets import TARGETS, Target
 REPO = Path(__file__).resolve().parent.parent
 LOCK = REPO / "wheels" / "wheels.lock.json"
 CHECKS = REPO / "wheels" / "checks"
+PATCHES = REPO / "wheels" / "patches"
 BUILD_CONSTRAINTS = REPO / "wheels" / "build-constraints.txt"
 PYPROJECT = REPO / "pyproject.toml"
 CARGO_CONFIG = REPO / ".cargo" / "config.toml"
 
 MACOS_DEPLOYMENT_TARGET = "15.0"
 MUSLLINUX_POLICY = "musllinux_1_2"
-TOOLS = ("cpython", "uv", "gluon")
+TOOLS = ("cpython", "uv", "gluon", "cmake")
 MACOS_RUST_COMPONENTS = ("cargo", "rustc", "rust-std")
 
 _WHEEL_NAME = re.compile(
@@ -67,11 +69,19 @@ class Recipe:
     macos_config_settings: tuple[str, ...] = ()
     meson: bool = False
     rust: bool = False
+    cmake: bool = False
+    environment: tuple[tuple[str, str], ...] = ()
+    patches: tuple[str, ...] = ()
+    source_cache: str | None = None
     check_requires: tuple[str, ...] = ()
 
     def config_settings(self, target: Target) -> tuple[str, ...]:
         return self.macos_config_settings if target.is_macos else self.linux_config_settings
 
+
+OPENCV_UNDECLARED_HEADERS = (
+    "iterator", "algorithm", "functional", "numeric", "memory", "limits", "utility", "cstdlib", "cstring", "cmath",
+)
 
 RECIPES: dict[str, Recipe] = {
     "numpy": Recipe(
@@ -81,6 +91,24 @@ RECIPES: dict[str, Recipe] = {
     ),
     "pydantic-core": Recipe(rust=True, check_requires=("pydantic==2.13.5",)),
     "llguidance": Recipe(rust=True),
+    "cohere-melody": Recipe(rust=True, environment=(("PYO3_USE_ABI3_FORWARD_COMPATIBILITY", "1"),)),
+    "sentencepiece": Recipe(
+        cmake=True,
+        patches=("sentencepiece-0.2.3-without-openmp.patch", "sentencepiece-0.2.3-pinned-dependencies.patch"),
+        source_cache="SPM_FETCHCONTENT_SOURCES",
+    ),
+    "matplotlib": Recipe(meson=True, source_cache="MESON_PACKAGE_CACHE_DIR"),
+    "opencv-python": Recipe(
+        cmake=True,
+        environment=(("CMAKE_ARGS", shlex.join((
+            "-DWITH_KLEIDICV=OFF",
+            "-DENABLE_PRECOMPILED_HEADERS=OFF",
+            "-DCMAKE_SKIP_INSTALL_RPATH=ON",
+            "-DCMAKE_CXX_FLAGS_INIT=" + " ".join(f"-include {header}" for header in OPENCV_UNDECLARED_HEADERS),
+        ))),),
+        patches=("opencv-python-5.1.0.95-numpy-for-cpython-3.15.patch",),
+        source_cache="OPENCV_DOWNLOAD_PATH",
+    ),
 }
 
 
@@ -90,10 +118,18 @@ class LanePackage:
     version: str
     sdist: Input
     recipe: Recipe
+    cached_sources: tuple[Input, ...] = ()
 
     @property
     def check(self) -> Path:
         return CHECKS / f"{self.name}.py"
+
+    @property
+    def patches(self) -> list[Path]:
+        return [PATCHES / name for name in self.recipe.patches]
+
+    def cached_sources_for(self, target: Target) -> list[Input]:
+        return [item for item in self.cached_sources if item.target in (None, target.triple)]
 
     @property
     def requirement(self) -> str:
@@ -132,6 +168,12 @@ def canonical_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+def _inside_source_cache(cache_path: object) -> bool:
+    if not isinstance(cache_path, str) or not cache_path or cache_path.startswith("/"):
+        return False
+    return all(part not in ("", ".", "..") for part in cache_path.split("/"))
+
+
 def load_lock(path: Path = LOCK) -> LaneLock:
     try:
         inputs = locked_inputs(path)
@@ -140,6 +182,7 @@ def load_lock(path: Path = LOCK) -> LaneLock:
     tools: dict[tuple[str, str], Input] = {}
     macos_rust: list[Input] = []
     packages: dict[str, LanePackage] = {}
+    cached: dict[str, list[Input]] = {}
     for item in inputs:
         tool = item.extra.get("tool")
         package = item.extra.get("package")
@@ -155,6 +198,14 @@ def load_lock(path: Path = LOCK) -> LaneLock:
             if (tool, item.target) in tools:
                 raise WheelLaneError(f"{path}: {tool} is pinned twice for {item.target}")
             tools[(tool, item.target)] = item
+        elif "cache_path" in item.extra:
+            if not _inside_source_cache(item.extra["cache_path"]):
+                raise WheelLaneError(f"{path}: {item.name}: cache_path must be a relative path inside the source cache")
+            if item.role != "source" or item.target not in (None, *TARGETS):
+                raise WheelLaneError(f"{path}: {item.name}: a cached source is a source for every target or one lane target")
+            if not isinstance(item.extra.get("unpack", False), bool):
+                raise WheelLaneError(f"{path}: {item.name}: unpack must be true or false")
+            cached.setdefault(package, []).append(item)
         else:
             if package != canonical_name(package):
                 raise WheelLaneError(f"{path}: {item.name}: {package!r} is not a canonical name")
@@ -175,6 +226,20 @@ def load_lock(path: Path = LOCK) -> LaneLock:
     unpinned = sorted(set(RECIPES) - set(packages))
     if unpinned:
         raise WheelLaneError(f"{path}: recipes without an sdist pin: {unpinned}")
+    for package, sources in cached.items():
+        if package not in packages or packages[package].recipe.source_cache is None:
+            raise WheelLaneError(f"{path}: cached sources for {package}, whose recipe has no source cache")
+        for triple in TARGETS:
+            paths = [item.extra["cache_path"] for item in sources if item.target in (None, triple)]
+            if len(set(paths)) != len(paths):
+                raise WheelLaneError(f"{path}: {package} caches one path twice for {triple}")
+        packages[package] = replace(packages[package], cached_sources=tuple(sources))
+    uncached = sorted(name for name, lane in packages.items() if lane.recipe.source_cache and not lane.cached_sources)
+    if uncached:
+        raise WheelLaneError(f"{path}: recipes with a source cache but no cached sources: {uncached}")
+    unpatched = [str(patch) for package in packages.values() for patch in package.patches if not patch.is_file()]
+    if unpatched:
+        raise WheelLaneError(f"missing recipe patches: {unpatched}")
     absent = [package.name for package in packages.values() if not package.check.is_file()]
     if absent:
         raise WheelLaneError(f"no native-target check for {absent} in {CHECKS}")
@@ -275,8 +340,16 @@ def retag(wheel: Path, platform: str, destination: Path) -> Path:
         for tag in dict.fromkeys(tags):
             python, abi, _ = tag.split("-")
             rewritten.append(f"{python}-{abi}-{platform}")
-        body = [line for line in lines if not line.startswith("Tag:")]
-        body.extend(f"Tag: {tag}" for tag in dict.fromkeys(rewritten))
+        replacement = [f"Tag: {tag}" for tag in dict.fromkeys(rewritten)]
+        body: list[str] = []
+        inserted = False
+        for line in lines:
+            if line.startswith("Tag:"):
+                if not inserted:
+                    body.extend(replacement)
+                    inserted = True
+                continue
+            body.append(line)
         wheel_text = ("\n".join(body) + "\n").encode()
         rows = list(csv.reader(io.StringIO(source.read(record).decode())))
         rows = [
