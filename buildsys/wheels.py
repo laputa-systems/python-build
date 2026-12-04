@@ -16,6 +16,7 @@ import hashlib
 import io
 import json
 import re
+import shlex
 import tomllib
 import zipfile
 from dataclasses import dataclass, replace
@@ -78,6 +79,10 @@ class Recipe:
         return self.macos_config_settings if target.is_macos else self.linux_config_settings
 
 
+OPENCV_UNDECLARED_HEADERS = (
+    "iterator", "algorithm", "functional", "numeric", "memory", "limits", "utility", "cstdlib", "cstring", "cmath",
+)
+
 RECIPES: dict[str, Recipe] = {
     "numpy": Recipe(
         meson=True,
@@ -95,7 +100,11 @@ RECIPES: dict[str, Recipe] = {
     "matplotlib": Recipe(meson=True, source_cache="MESON_PACKAGE_CACHE_DIR"),
     "opencv-python": Recipe(
         cmake=True,
-        environment=(("CMAKE_ARGS", "-DWITH_KLEIDICV=OFF"),),
+        environment=(("CMAKE_ARGS", shlex.join((
+            "-DWITH_KLEIDICV=OFF",
+            "-DENABLE_PRECOMPILED_HEADERS=OFF",
+            "-DCMAKE_CXX_FLAGS_INIT=" + " ".join(f"-include {header}" for header in OPENCV_UNDECLARED_HEADERS),
+        ))),),
         patches=("opencv-python-5.1.0.95-numpy-for-cpython-3.15.patch",),
         source_cache="OPENCV_DOWNLOAD_PATH",
     ),
