@@ -103,6 +103,7 @@ RECIPES: dict[str, Recipe] = {
         environment=(("CMAKE_ARGS", shlex.join((
             "-DWITH_KLEIDICV=OFF",
             "-DENABLE_PRECOMPILED_HEADERS=OFF",
+            "-DCMAKE_SKIP_INSTALL_RPATH=ON",
             "-DCMAKE_CXX_FLAGS_INIT=" + " ".join(f"-include {header}" for header in OPENCV_UNDECLARED_HEADERS),
         ))),),
         patches=("opencv-python-5.1.0.95-numpy-for-cpython-3.15.patch",),
