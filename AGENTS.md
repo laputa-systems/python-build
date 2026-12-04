@@ -35,6 +35,7 @@ python3 build.py reproduce --target aarch64-apple-darwin [--pgo-jobs N]
 python3 build/uvmirror.py --build <YYYYMMDD> --repo <owner/repo>
 python3 build/relock_linux.py
 python3 build/mirror_inputs.py [--check]
+python3 build/wheels.py fetch|build|check --target <triple> [--package NAME]
 ```
 
 `make build|fetch|package|test|verify|repro|lint` wrap these commands; `TARGET` is a Rust triple
@@ -78,6 +79,7 @@ Rust CPython research lane, the Python environment, and shared Cargo targets.
 | Inputs, build records, isolation, recipes | [docs/build-system.md](docs/build-system.md) |
 | Qualification, packaging, reproduction | [docs/qualification-and-packaging.md](docs/qualification-and-packaging.md) |
 | CI and releases | [docs/ci-and-releases.md](docs/ci-and-releases.md) |
+| Wheels built from upstream sdists for the stuff PyPI mirror | [docs/wheels.md](docs/wheels.md) |
 | Roadmap: all current and future work; Status is the resume point | [docs/roadmap.md](docs/roadmap.md) |
 | Rust campaign results | [docs/RUST-CAMPAIGN-RESULTS.md](docs/RUST-CAMPAIGN-RESULTS.md) |
 | Campaign evidence | [docs/campaign-evidence/](docs/campaign-evidence/) |
