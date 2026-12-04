@@ -119,7 +119,9 @@ stuff publish pypi numpy==2.3.5 \
 ```
 
 The publisher validates them again: statically for every target and by
-installing and importing on its own.
+installing and importing on its own. Pass `--built-wheel` only for the targets
+upstream PyPI does not serve; llguidance, for example, publishes lane wheels
+for the two musl targets and keeps upstream's macOS wheel.
 
 ## Add a package
 
