@@ -5,3 +5,6 @@ setuptools
 wheel
 pybind11<3.1
 setuptools-scm<10
+numpy
+pip
+scikit-build<1
