@@ -93,6 +93,7 @@ RECIPES: dict[str, Recipe] = {
         source_cache="SPM_FETCHCONTENT_SOURCES",
     ),
     "matplotlib": Recipe(meson=True, source_cache="MESON_PACKAGE_CACHE_DIR"),
+    "opencv-python": Recipe(cmake=True, source_cache="OPENCV_DOWNLOAD_PATH"),
 }
 
 
