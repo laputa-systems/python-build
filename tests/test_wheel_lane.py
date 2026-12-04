@@ -193,7 +193,7 @@ class LockTests(unittest.TestCase):
             self.assertTrue(package.sdist.url.endswith(f"-{package.version}.tar.gz"), package.sdist.url)
             self.assertTrue(all(patch.is_file() for patch in package.patches), package.name)
         self.assertEqual(
-            sorted(item.extra["filename"] for item in lock.packages["matplotlib"].wraps),
+            sorted(item.extra["cache_path"] for item in lock.packages["matplotlib"].cached_sources),
             ["freetype-2.14.3.tar.xz", "harfbuzz-14.1.0.tar.xz", "libraqm-0.10.5.tar.gz",
              "qhull-8.0.2.tgz", "sheenbidi-3.0.0.tar.gz"],
         )
@@ -213,16 +213,38 @@ class LockTests(unittest.TestCase):
         with self.assertRaises(WheelLaneError):
             load_lock(path)
 
-    def test_meson_wrap_sources_belong_to_a_meson_recipe_and_name_their_file(self) -> None:
-        def wrap_for(package: str, **changes: object):
+    def test_cached_sources_belong_to_a_source_cache_recipe_and_stay_inside_it(self) -> None:
+        def cached_for(package: str, **changes: object):
             def add(inputs: list[dict]) -> None:
-                wrap = dict(next(item for item in inputs if item.get("wrap") == "qhull"))
-                inputs.append({**wrap, "name": "wrap-extra", "package": package, **changes})
+                cached = dict(next(item for item in inputs if item.get("cache_path") == "qhull-8.0.2.tgz"))
+                inputs.append({**cached, "name": "cached-extra", "package": package, **changes})
             return add
-        for change in (wrap_for("pydantic-core", filename="extra.tgz"), wrap_for("matplotlib", filename="qhull-8.0.2.tgz"),
-                       wrap_for("matplotlib", filename="../qhull.tgz"), wrap_for("matplotlib", target="aarch64-apple-darwin")):
+        for change in (cached_for("pydantic-core", cache_path="extra.tgz"),
+                       cached_for("matplotlib", cache_path="qhull-8.0.2.tgz"),
+                       cached_for("matplotlib", cache_path="../qhull.tgz"),
+                       cached_for("matplotlib", cache_path="/qhull.tgz"),
+                       cached_for("matplotlib", cache_path="sub//qhull.tgz"),
+                       cached_for("matplotlib", cache_path="extra.tgz", target="riscv64-unknown-linux-musl")):
             with self.assertRaises(WheelLaneError):
                 load_lock(self.rewritten(change))
+
+    def test_a_cached_source_for_one_target_reaches_only_that_target(self) -> None:
+        def add(inputs: list[dict]) -> None:
+            cached = dict(next(item for item in inputs if item.get("cache_path") == "qhull-8.0.2.tgz"))
+            inputs.append({**cached, "name": "cached-x86", "cache_path": "x86/qhull-8.0.2.tgz",
+                           "target": "x86_64-unknown-linux-musl"})
+        package = load_lock(self.rewritten(add)).packages["matplotlib"]
+        paths = {triple: {item.extra["cache_path"] for item in package.cached_sources_for(TARGETS[triple])}
+                 for triple in TARGETS}
+        self.assertIn("x86/qhull-8.0.2.tgz", paths["x86_64-unknown-linux-musl"])
+        self.assertNotIn("x86/qhull-8.0.2.tgz", paths["aarch64-unknown-linux-musl"])
+        self.assertIn("qhull-8.0.2.tgz", paths["aarch64-unknown-linux-musl"])
+
+    def test_a_source_cache_recipe_without_cached_sources_is_rejected(self) -> None:
+        def drop(inputs: list[dict]) -> None:
+            inputs[:] = [item for item in inputs if "cache_path" not in item]
+        with self.assertRaises(WheelLaneError):
+            load_lock(self.rewritten(drop))
 
     def test_an_sdist_without_a_recipe_is_rejected(self) -> None:
         def add(inputs: list[dict]) -> None:

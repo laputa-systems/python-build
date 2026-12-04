@@ -53,13 +53,16 @@ variables, sdist patches, and the extra requirements its check installs. numpy
 builds without BLAS on Linux (its bundled LAPACK) and against Accelerate on
 macOS, so no BLAS library enters the lane.
 
-A package whose Meson build downloads subprojects pins each wrap's source
-archive in the lock: an input with the package's `package`, the wrap's name in
-`wrap`, and the wrap's `source_filename` in `filename`. The lane copies them
-into a package cache named by `MESON_PACKAGE_CACHE_DIR` and passes
+A package whose build downloads files while it configures names, in its
+recipe's `source_cache`, the environment variable its build reads a download
+cache from. The lock pins each download as an input with the package's
+`package` and its path inside that cache in `cache_path`, for every target or
+for one `target`. The lane copies the target's downloads into a fresh
+directory and points the variable at it. A Meson recipe also gets
 `--wrap-mode=nodownload`, so Meson checks each archive against the wrap's
 `source_hash` and fails instead of fetching a subproject the lock lacks.
-matplotlib pins its five: freetype, harfbuzz, libraqm, qhull and sheenbidi.
+matplotlib's `MESON_PACKAGE_CACHE_DIR` holds its five subprojects: freetype,
+harfbuzz, libraqm, qhull and sheenbidi.
 
 A recipe's `patches` name files in `wheels/patches/`, each with a `.md` record
 of its purpose and scope. The lane extracts the sdist, applies them with

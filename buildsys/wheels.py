@@ -18,7 +18,7 @@ import json
 import re
 import tomllib
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
 from buildlib.locks import Input
@@ -71,6 +71,7 @@ class Recipe:
     cmake: bool = False
     environment: tuple[tuple[str, str], ...] = ()
     patches: tuple[str, ...] = ()
+    source_cache: str | None = None
     check_requires: tuple[str, ...] = ()
 
     def config_settings(self, target: Target) -> tuple[str, ...]:
@@ -87,7 +88,7 @@ RECIPES: dict[str, Recipe] = {
     "llguidance": Recipe(rust=True),
     "cohere-melody": Recipe(rust=True, environment=(("PYO3_USE_ABI3_FORWARD_COMPATIBILITY", "1"),)),
     "sentencepiece": Recipe(cmake=True, patches=("sentencepiece-0.2.3-without-openmp.patch",)),
-    "matplotlib": Recipe(meson=True),
+    "matplotlib": Recipe(meson=True, source_cache="MESON_PACKAGE_CACHE_DIR"),
 }
 
 
@@ -97,7 +98,7 @@ class LanePackage:
     version: str
     sdist: Input
     recipe: Recipe
-    wraps: tuple[Input, ...] = ()
+    cached_sources: tuple[Input, ...] = ()
 
     @property
     def check(self) -> Path:
@@ -106,6 +107,9 @@ class LanePackage:
     @property
     def patches(self) -> list[Path]:
         return [PATCHES / name for name in self.recipe.patches]
+
+    def cached_sources_for(self, target: Target) -> list[Input]:
+        return [item for item in self.cached_sources if item.target in (None, target.triple)]
 
     @property
     def requirement(self) -> str:
@@ -144,6 +148,12 @@ def canonical_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+def _inside_source_cache(cache_path: object) -> bool:
+    if not isinstance(cache_path, str) or not cache_path or cache_path.startswith("/"):
+        return False
+    return all(part not in ("", ".", "..") for part in cache_path.split("/"))
+
+
 def load_lock(path: Path = LOCK) -> LaneLock:
     try:
         inputs = locked_inputs(path)
@@ -152,7 +162,7 @@ def load_lock(path: Path = LOCK) -> LaneLock:
     tools: dict[tuple[str, str], Input] = {}
     macos_rust: list[Input] = []
     packages: dict[str, LanePackage] = {}
-    wraps: dict[str, list[Input]] = {}
+    cached: dict[str, list[Input]] = {}
     for item in inputs:
         tool = item.extra.get("tool")
         package = item.extra.get("package")
@@ -168,13 +178,12 @@ def load_lock(path: Path = LOCK) -> LaneLock:
             if (tool, item.target) in tools:
                 raise WheelLaneError(f"{path}: {tool} is pinned twice for {item.target}")
             tools[(tool, item.target)] = item
-        elif "wrap" in item.extra:
-            filename = item.extra.get("filename")
-            if not isinstance(filename, str) or PurePosixPath(filename).name != filename:
-                raise WheelLaneError(f"{path}: {item.name}: a Meson wrap source needs the wrap's source_filename")
-            if item.role != "source" or item.target is not None:
-                raise WheelLaneError(f"{path}: {item.name}: a Meson wrap source is a target-independent source")
-            wraps.setdefault(package, []).append(item)
+        elif "cache_path" in item.extra:
+            if not _inside_source_cache(item.extra["cache_path"]):
+                raise WheelLaneError(f"{path}: {item.name}: cache_path must be a relative path inside the source cache")
+            if item.role != "source" or item.target not in (None, *TARGETS):
+                raise WheelLaneError(f"{path}: {item.name}: a cached source is a source for every target or one lane target")
+            cached.setdefault(package, []).append(item)
         else:
             if package != canonical_name(package):
                 raise WheelLaneError(f"{path}: {item.name}: {package!r} is not a canonical name")
@@ -195,14 +204,17 @@ def load_lock(path: Path = LOCK) -> LaneLock:
     unpinned = sorted(set(RECIPES) - set(packages))
     if unpinned:
         raise WheelLaneError(f"{path}: recipes without an sdist pin: {unpinned}")
-    for package, sources in wraps.items():
-        if package not in packages or not packages[package].recipe.meson:
-            raise WheelLaneError(f"{path}: Meson wrap sources for {package}, which has no Meson recipe")
-        filenames = [item.extra["filename"] for item in sources]
-        if len(set(filenames)) != len(filenames):
-            raise WheelLaneError(f"{path}: {package} pins a Meson wrap source twice")
-        lane = packages[package]
-        packages[package] = LanePackage(lane.name, lane.version, lane.sdist, lane.recipe, tuple(sources))
+    for package, sources in cached.items():
+        if package not in packages or packages[package].recipe.source_cache is None:
+            raise WheelLaneError(f"{path}: cached sources for {package}, whose recipe has no source cache")
+        for triple in TARGETS:
+            paths = [item.extra["cache_path"] for item in sources if item.target in (None, triple)]
+            if len(set(paths)) != len(paths):
+                raise WheelLaneError(f"{path}: {package} caches one path twice for {triple}")
+        packages[package] = replace(packages[package], cached_sources=tuple(sources))
+    uncached = sorted(name for name, lane in packages.items() if lane.recipe.source_cache and not lane.cached_sources)
+    if uncached:
+        raise WheelLaneError(f"{path}: recipes with a source cache but no cached sources: {uncached}")
     unpatched = [str(patch) for package in packages.values() for patch in package.patches if not patch.is_file()]
     if unpatched:
         raise WheelLaneError(f"missing recipe patches: {unpatched}")

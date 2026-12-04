@@ -29,4 +29,5 @@
   and `wheels/checks/sentencepiece.py` trains a unigram model, which runs
   the libsais path, then encodes and decodes with it.
 - **Removal**: drop the patch when the owned LLVM ships a static `libomp`
-  and the lane links it, or when upstream makes the OpenMP link optional.
+  (llvm-prebuilt-musl LLVM-3) and the lane links it, or when upstream makes
+  the OpenMP link optional.

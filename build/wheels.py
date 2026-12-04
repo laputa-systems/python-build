@@ -78,7 +78,7 @@ def required_inputs(lock: LaneLock, target: Target, packages: list[LanePackage])
         items.append(lock.tool("cmake", target))
     for package in packages:
         items.append(package.sdist)
-        items.extend(package.wraps)
+        items.extend(package.cached_sources_for(target))
     if target.is_macos and any(package.recipe.rust for package in packages):
         items.extend(lock.macos_rust)
     return items
@@ -248,17 +248,19 @@ def build_environment(
     if recipe.cmake:
         path.insert(1, str(install_cmake(lock, target, scratch / "cmake-toolchain")))
         environment["CMAKE_GENERATOR"] = "Ninja"
-    if package.wraps:
-        environment["MESON_PACKAGE_CACHE_DIR"] = str(meson_package_cache(package, scratch / "packagecache"))
+    if recipe.source_cache:
+        environment[recipe.source_cache] = str(source_cache(package, target, scratch / "source-cache"))
     environment.update(recipe.environment)
     environment["PATH"] = os.pathsep.join(path)
     return environment
 
 
-def meson_package_cache(package: LanePackage, destination: Path) -> Path:
+def source_cache(package: LanePackage, target: Target, destination: Path) -> Path:
     fresh(destination)
-    for item in package.wraps:
-        shutil.copyfile(cache().require(item), destination / item.extra["filename"])
+    for item in package.cached_sources_for(target):
+        path = destination / item.extra["cache_path"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(cache().require(item), path)
     return destination
 
 
@@ -294,7 +296,7 @@ def compile_package(target: Target, package: LanePackage, run: Path, out: Path, 
     settings = list(package.recipe.config_settings(target))
     if package.recipe.meson:
         settings.append(f"compile-args=-j{jobs}")
-    if package.wraps:
+    if package.recipe.meson and package.recipe.source_cache:
         settings.append("setup-args=--wrap-mode=nodownload")
     command = [
         str(tools / "uv"), "build", "--wheel", "--no-config",
