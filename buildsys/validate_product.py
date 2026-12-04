@@ -202,6 +202,7 @@ def macho_checks(install: Path, target) -> dict:
     unresolved_rpaths: list[str] = []
     bad_signature: list[str] = []
     missing_version: list[str] = []
+    minos_by_image: dict[str, str] = {}
     non_pie_executables: list[str] = []
     executable_images: list[Path] = []
     for image in images:
@@ -241,6 +242,7 @@ def macho_checks(install: Path, target) -> dict:
         if version is None:
             missing_version.append(name)
         else:
+            minos_by_image[name] = version.minos
             if version.platform != macho.PLATFORM_MACOS:
                 bad_platform.append(f"{name}: {version.platform_name}")
             if version.minos != target.deployment_target:
@@ -320,6 +322,8 @@ def macho_checks(install: Path, target) -> dict:
         "malformed_images": malformed_images,
         "arch_mismatches": bad_arch,
         "platform_mismatches": bad_platform,
+        "expected_minos": target.deployment_target,
+        "minos_by_image": dict(sorted(minos_by_image.items())),
         "minos_mismatches": bad_minos,
         "unexpected_dependencies": bad_deps,
         "unresolved_dependencies": unresolved_deps,
