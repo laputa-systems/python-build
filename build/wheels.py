@@ -423,8 +423,10 @@ def build(lock: LaneLock, target: Target, packages: list[LanePackage], jobs: int
             compile_package(target, package, run, out, jobs)
         return
     image, _ = linux_images(target, run)
+    (run / "tmp").mkdir(parents=True, exist_ok=True)
     run_container(target, [
         "--user", f"{os.getuid()}:{os.getgid()}",
+        "--env", f"TMPDIR={CONTAINER_RUN}/tmp",
         *mount(REPO, CONTAINER_REPO, readonly=True),
         *mount(run, CONTAINER_RUN, readonly=False),
         *mount(out, CONTAINER_OUT, readonly=False),

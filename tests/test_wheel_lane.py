@@ -332,3 +332,22 @@ class SourceCacheTests(unittest.TestCase):
         tree = self.archive("loose.tar.gz", {"a/CMakeLists.txt": b"", "b/CMakeLists.txt": b""})
         with self.assertRaises(WheelLaneError):
             self.build([self.cached("loose", "dep", tree, unpack=True)], "x86_64-unknown-linux-musl")
+
+
+class LinuxBuildContainerTests(unittest.TestCase):
+    def test_the_compile_container_keeps_temporary_files_in_its_writable_run_mount(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        run = Path(directory.name) / "run"
+        target = TARGETS["aarch64-unknown-linux-musl"]
+        with mock.patch.object(DRIVER, "fetch"), \
+                mock.patch.object(DRIVER, "run_dir", return_value=run), \
+                mock.patch.object(DRIVER, "out_dir", return_value=Path(directory.name) / "out"), \
+                mock.patch.object(DRIVER, "linux_images", return_value=("toolchain", "runtime")), \
+                mock.patch.object(DRIVER, "run_container") as container:
+            DRIVER.build(mock.Mock(), target, [], 2)
+        arguments = container.call_args.args[1]
+        temporary = arguments[arguments.index("--env") + 1].removeprefix("TMPDIR=")
+        self.assertTrue(temporary.startswith(f"{DRIVER.CONTAINER_RUN}/"), temporary)
+        self.assertIn(f"type=bind,source={run},target={DRIVER.CONTAINER_RUN}", arguments)
+        self.assertTrue((run / Path(temporary).relative_to(DRIVER.CONTAINER_RUN)).is_dir())
