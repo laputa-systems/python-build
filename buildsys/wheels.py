@@ -339,8 +339,16 @@ def retag(wheel: Path, platform: str, destination: Path) -> Path:
         for tag in dict.fromkeys(tags):
             python, abi, _ = tag.split("-")
             rewritten.append(f"{python}-{abi}-{platform}")
-        body = [line for line in lines if not line.startswith("Tag:")]
-        body.extend(f"Tag: {tag}" for tag in dict.fromkeys(rewritten))
+        replacement = [f"Tag: {tag}" for tag in dict.fromkeys(rewritten)]
+        body: list[str] = []
+        inserted = False
+        for line in lines:
+            if line.startswith("Tag:"):
+                if not inserted:
+                    body.extend(replacement)
+                    inserted = True
+                continue
+            body.append(line)
         wheel_text = ("\n".join(body) + "\n").encode()
         rows = list(csv.reader(io.StringIO(source.read(record).decode())))
         rows = [

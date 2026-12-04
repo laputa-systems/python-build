@@ -43,7 +43,7 @@ def _record_hash(data: bytes) -> str:
     return "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
 
 
-def _write_wheel(path: Path, tags: list[str]) -> None:
+def _write_wheel(path: Path, tags: list[str], *, blank_after_tags: bool = False) -> None:
     members = {
         "demo/__init__.py": b"VALUE = 1\n",
         "demo/_native.so": b"\x7fELF binary",
@@ -51,6 +51,7 @@ def _write_wheel(path: Path, tags: list[str]) -> None:
         f"{DIST_INFO}/WHEEL": (
             "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: false\n"
             + "".join(f"Tag: {tag}\n" for tag in tags)
+            + ("\n" if blank_after_tags else "")
         ).encode(),
     }
     record = io.StringIO()
@@ -97,6 +98,18 @@ class RetagTests(unittest.TestCase):
                 wheel = archive.read(f"{DIST_INFO}/WHEEL").decode()
             self.assertEqual([line for line in wheel.splitlines() if line.startswith("Tag:")],
                              ["Tag: cp315-cp315-macosx_15_0_arm64"])
+
+    def test_retag_keeps_the_tag_in_the_wheel_headers_before_a_blank_line(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "demo-1.0-cp315-cp315-linux_x86_64.whl"
+            _write_wheel(source, ["cp315-cp315-linux_x86_64"], blank_after_tags=True)
+            tagged = retag(source, "musllinux_1_2_x86_64", root / "out")
+            with zipfile.ZipFile(tagged) as archive:
+                lines = archive.read(f"{DIST_INFO}/WHEEL").decode().splitlines()
+            tag = "Tag: cp315-cp315-musllinux_1_2_x86_64"
+            self.assertIn(tag, lines)
+            self.assertLess(lines.index(tag), lines.index(""))
 
     def test_an_interrupted_retag_leaves_no_partial_wheel(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
