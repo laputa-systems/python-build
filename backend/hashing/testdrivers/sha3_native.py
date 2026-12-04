@@ -1,8 +1,8 @@
 import _sha3
 import array
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 
 vectors = {
     "sha3_224": "e642824c3f8cf24ad09234ee7d3c766fc9a3a5168d0c94ad73b46fdf",
