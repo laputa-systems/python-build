@@ -8,6 +8,7 @@ import tomllib
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 from buildsys.targets import TARGETS
 from buildsys.wheels import (
@@ -84,6 +85,16 @@ class RetagTests(unittest.TestCase):
                 wheel = archive.read(f"{DIST_INFO}/WHEEL").decode()
             self.assertEqual([line for line in wheel.splitlines() if line.startswith("Tag:")],
                              ["Tag: cp315-cp315-macosx_15_0_arm64"])
+
+    def test_an_interrupted_retag_leaves_no_partial_wheel(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "demo-1.0-cp315-cp315-linux_x86_64.whl"
+            _write_wheel(source, ["cp315-cp315-linux_x86_64"])
+            with mock.patch.object(zipfile.ZipFile, "writestr", side_effect=KeyboardInterrupt), \
+                    self.assertRaises(KeyboardInterrupt):
+                retag(source, "musllinux_1_2_x86_64", root / "out")
+            self.assertEqual(list((root / "out").iterdir()), [])
 
     def test_a_pure_wheel_is_not_retagged(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

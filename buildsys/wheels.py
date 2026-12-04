@@ -287,15 +287,19 @@ def retag(wheel: Path, platform: str, destination: Path) -> Path:
         destination.mkdir(parents=True, exist_ok=True)
         output = destination / tagged.filename
         staged = output.with_name(f".{output.name}.part")
-        with zipfile.ZipFile(staged, "w") as target:
-            for member in members:
-                if member.filename == metadata:
-                    data = wheel_text
-                elif member.filename == record:
-                    data = record_text.getvalue().encode()
-                else:
-                    data = source.read(member)
-                target.writestr(member, data, compress_type=member.compress_type)
+        try:
+            with zipfile.ZipFile(staged, "w") as target:
+                for member in members:
+                    if member.filename == metadata:
+                        data = wheel_text
+                    elif member.filename == record:
+                        data = record_text.getvalue().encode()
+                    else:
+                        data = source.read(member)
+                    target.writestr(member, data, compress_type=member.compress_type)
+        except BaseException:
+            staged.unlink(missing_ok=True)
+            raise
     staged.replace(output)
     return output
 

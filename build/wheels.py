@@ -9,6 +9,10 @@ Alpine and LLVM toolchain plus its Rust nightly) on a native Docker daemon, and
 are checked in the bare locked Alpine image, which provides musl and nothing
 else. The macOS target builds and checks natively with the locked LLVM and the
 Xcode SDK. Wheels land in dist/wheels/TRIPLE/.
+
+Ctrl-C stops the running build or check, removes its container, and exits by
+SIGINT; a second Ctrl-C forces exit. Fetched inputs stay cached, and a re-run
+starts the interrupted package again.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ import importlib.util
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -365,8 +370,7 @@ def build(lock: LaneLock, target: Target, packages: list[LanePackage], jobs: int
             compile_package(target, package, run, out, jobs)
         return
     image, _ = linux_images(target, run)
-    command = [
-        "docker", "run", "--rm", "--platform", target.docker_platform,
+    run_container(target, [
         "--user", f"{os.getuid()}:{os.getgid()}",
         *mount(REPO, CONTAINER_REPO, readonly=True),
         *mount(run, CONTAINER_RUN, readonly=False),
@@ -376,8 +380,17 @@ def build(lock: LaneLock, target: Target, packages: list[LanePackage], jobs: int
         "python3", f"{CONTAINER_REPO}/build/wheels.py", "compile",
         "--target", target.triple, "--jobs", str(jobs),
         *(argument for package in packages for argument in ("--package", package.name)),
-    ]
-    subprocess.run(command, check=True)
+    ])
+
+
+def run_container(target: Target, arguments: list[str]) -> None:
+    name = f"wheel-lane-{target.triple}-{os.getpid()}"
+    command = ["docker", "run", "--rm", "--name", name, "--platform", target.docker_platform, *arguments]
+    try:
+        subprocess.run(command, check=True)
+    except KeyboardInterrupt:
+        subprocess.run(["docker", "rm", "--force", name], capture_output=True, check=False)
+        raise
 
 
 def require_native(target: Target) -> None:
@@ -428,14 +441,13 @@ def check(lock: LaneLock, target: Target, packages: list[LanePackage]) -> None:
             f"{inside}/{binaries.relative_to(tools).as_posix()}/uv",
             "/lane/wheels", CONTAINER_REPO, "/tmp/check",
         )
-        subprocess.run([
-            "docker", "run", "--rm", "--platform", target.docker_platform,
+        run_container(target, [
             "--user", f"{os.getuid()}:{os.getgid()}", "--env", "HOME=/tmp",
             *mount(REPO, CONTAINER_REPO, readonly=True),
             *mount(wheels, "/lane/wheels", readonly=True),
             *mount(tools, inside, readonly=True),
             runtime, "sh", "-c", script,
-        ], check=True)
+        ])
     for _, wheel in built:
         print(f"checked {wheel.name} sha256={sha256(wheel)}", flush=True)
 
@@ -463,6 +475,11 @@ def main(argv: list[str] | None = None) -> int:
     except (WheelLaneError, InputError, subprocess.CalledProcessError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("interrupted: fetched inputs stay cached; a re-run starts the interrupted package again", file=sys.stderr)
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        os.kill(os.getpid(), signal.SIGINT)
+        raise
     return 0
 
 
