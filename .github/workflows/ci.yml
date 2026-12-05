@@ -35,4 +35,4 @@ jobs:
       - name: controller tests
         run: make test-ci
       - name: workflow script tests
-        run: node --test .github/workflows/scripts/
+        run: node --test '.github/workflows/scripts/*.test.ts'
