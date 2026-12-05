@@ -1112,7 +1112,7 @@ def image_symbols(nm: str, image: Path) -> set[str]:
     return {line.strip().removeprefix("_") for line in result.stdout.splitlines() if line.strip()}
 
 
-def verify_owned_expat(prefix: Path, run_dir: Path, target, toolchain) -> dict:
+def verify_owned_expat(prefix: Path, run_dir: Path, target, toolchain) -> None:
     from buildsys import macho
     from buildsys.product import PRODUCT
 
@@ -1137,13 +1137,14 @@ def verify_owned_expat(prefix: Path, run_dir: Path, target, toolchain) -> dict:
             str(image): line
             for image in images
             for line in subprocess.run(
-                ["llvm-readelf", "-dW", str(image)], capture_output=True, text=True, check=True,
+                ["llvm-readelf", "-dW", str(image)],
+                capture_output=True, text=True, timeout=120, check=True,
             ).stdout.splitlines()
             if "(NEEDED)" in line and "expat" in line.lower()
         }
     if expat_loads:
         raise BuildError(f"the product loads a shared Expat library: {expat_loads}")
-    owners = {}
+    owners: dict[str, bool] = {}
     for image in images:
         symbols = image_symbols(toolchain.nm, image)
         c_expat = sorted(symbols.intersection(C_EXPAT_SYMBOLS))
@@ -1168,7 +1169,6 @@ def verify_owned_expat(prefix: Path, run_dir: Path, target, toolchain) -> dict:
     if result.returncode:
         raise BuildError(f"the owned Expat import check failed: {result.stdout}{result.stderr}")
     print(f"CHECK pyexpat links {EXPAT_PRODUCER} and no C Expat ({len(images)} images)", flush=True)
-    return {"pyexpat": str(pyexpat[0]), "images_checked": len(images)}
 
 
 def build_rust_extension(

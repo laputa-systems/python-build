@@ -10,7 +10,6 @@ from buildsys.deporder import (
     MACOS_DEPENDENCY_ORDER,
     product_dependency_order,
 )
-from buildsys.targets import TARGETS
 from buildsys.inputs import locked_inputs
 from buildsys.product import PRODUCT
 from buildsys.scope import (
@@ -24,6 +23,7 @@ from buildsys.scope import (
     verify_distribution_payload,
     verify_exclusions,
 )
+from buildsys.targets import TARGETS
 
 # Tcl/Tk and everything that exists solely to serve its GUI are outside the
 # product on every family.
