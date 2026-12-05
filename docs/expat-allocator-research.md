@@ -7,9 +7,9 @@
 extension built against it cannot import because `XML_SetHashSalt16Bytes` is
 absent, and it exports no `XML_ResumeParser`. The `expat-parity` archive
 provides all 57 `XML_` symbols the extension uses and imports without a shim.
-The evidence for both candidates follows. It is qualification evidence; neither
-donor is a production dependency of this repository yet, and the allocator
-ownership and platform gaps listed below remain open.
+The evidence for both candidates follows. The selected donor became the
+fleet's owned producer, `laputa-systems/expat-parity`, which the shipped
+product now links (see [Product integration](#product-integration)).
 
 ## Candidate: expat-rs
 
@@ -103,30 +103,25 @@ exit 20 because `XML_GetBuffer` returned storage outside the supplied
 allocator. The sampled extension results do not establish allocator safety or
 complete Python and CMake compatibility.
 
-### PyMem input-buffer patch
+### PyMem input buffer
 
-The pinned donor has no Laputa-owned fork, so the allocator repair is kept as
-the reproducible consumer patch
-`tests/fixtures/expat-parity-pymem-buffer.patch`, against the commit above.
-Apply it only after checking the donor revision:
-
-```sh
-git apply --check tests/fixtures/expat-parity-pymem-buffer.patch
-git apply tests/fixtures/expat-parity-pymem-buffer.patch
-```
-
-The C wrapper now allocates the buffer returned to callers by the parser's
-actual `XML_Memory_Handling_Suite`; it grows that allocation with the same
+The allocator repair this research first carried as a consumer patch is now in
+the owned producer, `laputa-systems/expat-parity`: `XML_GetBuffer` returns
+storage from the parser's `XML_Memory_Handling_Suite`, grows it with the same
 suite, keeps the old pointer and capacity when `realloc` fails, and frees it
-through the same suite on reset or parser destruction. `XML_ParseBuffer`
-copies the caller-filled bytes into the Rust parser's working buffer before
-parsing. The internal parser storage remains Rust-owned, so this establishes
-ownership only for the C-visible input buffer; complete allocator callback
-parity and ownership of other parser allocations remain unqualified.
+through the same suite on reset or parser destruction. The internal parser
+storage remains Rust-owned, so `tracemalloc` sees libexpat-sized blocks plus
+the input buffer while the parser's own memory is on top (producer decision
+D-069).
 
-The existing `tests/expat_memory_suite.py` canary now checks zero-length and
-maximum-size requests, initial allocation, growth, a refused external-buffer
-reallocation with the previous allocation still live, external entity parser
-allocation, parse, reset, and parser cleanup against CPython's actual `PyMem`
-allocator wrappers. On a Linux x86-64 musl runtime, the exact donor pin
-builds with the patch and the canary passes.
+`tests/expat_memory_suite.py` checks zero-length and maximum-size requests,
+initial allocation, growth, a refused external-buffer reallocation with the
+previous allocation still live, external entity parser allocation, parse,
+reset, and parser cleanup against CPython's actual `PyMem` allocator wrappers.
+
+## Product integration
+
+The shipped product links the producer at the commit pinned as
+`expat-parity` in `sources.lock.json`; see
+[build-system.md](build-system.md#owned-rust-expat). The research results above
+predate that pin and remain qualification evidence only.

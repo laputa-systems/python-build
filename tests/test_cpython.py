@@ -22,7 +22,7 @@ class CPythonTests(unittest.TestCase):
             linux['LIBEXPAT_LDFLAGS'],
             '/private/lib/libexpat.a /private/lib/expat-parity/libunwind.a',
         )
-        self.assertEqual(linux['LIBEXPAT_CFLAGS'], '-I/private/include -DXML_DTD -DXML_GE=1')
+        self.assertEqual(linux['LIBEXPAT_CFLAGS'], '-I/private/include')
         macos = owned_expat_environment(Path('/private'), TARGETS['aarch64-apple-darwin'])
         self.assertEqual(macos['LIBEXPAT_LDFLAGS'], '/private/lib/libexpat.a')
         self.assertNotIn('-lexpat', macos['LIBEXPAT_LDFLAGS'])

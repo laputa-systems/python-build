@@ -99,16 +99,14 @@ OWNED_EXPAT_UNWINDER = Path("lib/expat-parity/libunwind.a")
 def owned_expat_environment(prefix: Path, target: Target) -> dict[str, str]:
     """Select the owned Rust Expat archive for pyexpat by path.
 
-    CPython's bundled `expat_config.h` is not installed by the producer, so
-    its `XML_DTD` and `XML_GE` feature macros are passed to pyexpat here. On
-    Linux the Rust standard library needs the locked LLVM's static unwinder.
+    On Linux the Rust standard library needs the locked LLVM's static unwinder.
     """
     prefix = Path(prefix)
     libraries = [str(prefix / "lib" / "libexpat.a")]
     if not target.is_macos:
         libraries.append(str(prefix / OWNED_EXPAT_UNWINDER))
     return {
-        "LIBEXPAT_CFLAGS": f"-I{prefix}/include -DXML_DTD -DXML_GE=1",
+        "LIBEXPAT_CFLAGS": f"-I{prefix}/include",
         "LIBEXPAT_LDFLAGS": " ".join(libraries),
     }
 

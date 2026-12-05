@@ -14,7 +14,8 @@ on the final extracted archive. Rust dependency notices ship under
 | bzip2 1.0.8 | bzip2-1.0.6 | `LICENSE` is the bzip2 license | `LICENSE` |
 | xz 5.8.1 | 0BSD | liblzma is 0BSD; GPL and LGPL files cover only tools and scripts that are not built | `COPYING`, `COPYING.0BSD` |
 | zstd 1.5.7 | BSD-3-Clause OR GPL-2.0-only | dual license; the product takes the BSD option | `LICENSE` |
-| expat 2.8.1 | MIT | matches | `COPYING` |
+| expat 2.8.1 | MIT | matches; OpenSSL reference build only, not shipped | none |
+| expat-parity 0.0.1-d73244d4 | MIT | `LICENSE` is MIT and names the port a derivative of libexpat; `NOTICE` records the vendored libexpat 2.10.0 and its MIT `COPYING` | `LICENSE`, `NOTICE`, `COPYING` |
 | mpdecimal 4.0.0 | BSD-2-Clause | matches | `COPYRIGHT.txt` |
 | libffi 3.8.0 | MIT | matches (`LICENSE-BUILDTOOLS` covers build tooling only) | `LICENSE` |
 | ncurses 6.5 | MIT | X11-style `COPYING`, matches | `COPYING` |

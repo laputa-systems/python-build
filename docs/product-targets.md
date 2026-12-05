@@ -83,7 +83,10 @@ installs the bundled notices plus `SOURCES.md` in each artifact, and the
 qualifier's `license_notices` check verifies them in the extracted archive.
 
 Ships: CPython 3.15.1, shared libpython, useful standard library, extension
-build metadata, and private static native dependencies.
+build metadata, and private static native dependencies. `pyexpat` statically
+links the fleet's owned Rust Expat producer (`expat-parity`) instead of C
+Expat, and `_elementtree` reaches it through `pyexpat`; see
+[build-system.md](build-system.md#owned-rust-expat).
 
 Deliberately absent: pip, ensurepip and its wheel, venv, Tcl/Tk/X11,
 `_tkinter`, tkinter, idlelib, turtle, turtldemo, `__phello__` fixtures,

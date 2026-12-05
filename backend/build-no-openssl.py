@@ -37,6 +37,14 @@ RTLS_PATCHES = ("rtls-graviola.patch", "rtls-pyo3-0.30.patch")
 EXPAT_PRODUCER = "expat-parity"
 EXPAT_PRODUCER_VERSION = "expat_2.10.0"
 EXPAT_PRODUCER_HEADERS = ("expat.h", "expat_external.h")
+EXPAT_PRODUCER_CONFIG = """#ifndef EXPAT_CONFIG_H
+#define EXPAT_CONFIG_H 1
+#define XML_NS 1
+#define XML_DTD 1
+#define XML_GE 1
+#define XML_CONTEXT_BYTES 1024
+#endif
+"""
 C_EXPAT_SYMBOLS = ("XmlPrologStateInit", "XmlInitEncoding", "XmlParseXmlDecl")
 RUST_VERSION = "1.100.0-nightly"
 RUST_CHANNEL = "nightly-2026-09-15"
@@ -1087,6 +1095,7 @@ def build_expat_producer(
     shutil.copyfile(archive, dependency_prefix / "lib" / "libexpat.a")
     for header in EXPAT_PRODUCER_HEADERS:
         shutil.copyfile(headers / header, dependency_prefix / "include" / header)
+    (dependency_prefix / "include" / "expat_config.h").write_text(EXPAT_PRODUCER_CONFIG, encoding="ascii")
     if static_unwinder is not None:
         unwinder = dependency_prefix / OWNED_EXPAT_UNWINDER
         unwinder.parent.mkdir(parents=True, exist_ok=True)
