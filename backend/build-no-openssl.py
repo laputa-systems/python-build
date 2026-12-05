@@ -25,11 +25,11 @@ LINUX_X86_64_TRIPLE = "x86_64-unknown-linux-musl"
 LINUX_TARGET_TRIPLE = LINUX_AARCH64_TRIPLE
 LINUX_CPU_BASELINES = {
     LINUX_AARCH64_TRIPLE: "-march=armv8-a+crypto",
-    LINUX_X86_64_TRIPLE: "-march=broadwell",
+    LINUX_X86_64_TRIPLE: "-march=x86-64-v3 -madx -maes -mpclmul",
 }
 LINUX_CPU_FEATURES = {
     LINUX_AARCH64_TRIPLE: {"aes", "pmull", "sha2", "asimd"},
-    LINUX_X86_64_TRIPLE: {"aes", "pclmulqdq", "avx", "avx2", "bmi1", "bmi2", "fma", "movbe"},
+    LINUX_X86_64_TRIPLE: {"adx", "aes", "pclmulqdq", "avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "abm", "movbe"},
 }
 RTLS_REVISION = "302423b49e494863d07630d50b15a9488ec85ef7"
 RTLS_VENDOR = REPO / "backend" / "vendor" / "rtls"
@@ -947,7 +947,7 @@ def rust_flags(target, *, rtls: bool, static_unwinder: Path | None = None) -> li
         if static_unwinder is None:
             raise BuildError(f"{target.triple} Rust extensions require the static LLVM unwinder")
         if target.triple == LINUX_X86_64_TRIPLE:
-            cpu = ["-C", "target-cpu=broadwell", "-C", "target-feature=-crt-static"]
+            cpu = ["-C", "target-cpu=x86-64-v3", "-C", "target-feature=-crt-static,+adx,+aes,+pclmulqdq"]
         else:
             cpu = ["-C", "target-cpu=generic", "-C", "target-feature=-crt-static,+aes,+sha2,+neon"]
         return [*cpu,
@@ -1104,7 +1104,7 @@ def install_sha3_extension(prefix: Path, run_dir: Path, hashing_source: Path, ta
             f"-I{modules}", f"-I{modules / '_hacl'}", f"-I{modules / '_hacl' / 'include'}",
         ]
         flags = [
-            "-O3", "-fPIC", "-DNDEBUG", target.cpu_baseline_cflag, "-D_BSD_SOURCE", "-D_DEFAULT_SOURCE",
+            "-O3", "-fPIC", "-DNDEBUG", *target.cpu_baseline_cflag.split(), "-D_BSD_SOURCE", "-D_DEFAULT_SOURCE",
             f"-ffile-prefix-map={root}=/cpython-sha3",
             f"-ffile-prefix-map={hashing_source}=/python-build-hashing",
             f"-ffile-prefix-map={prefix}=/python-prefix",

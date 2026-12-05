@@ -179,7 +179,7 @@ distribution. `reference-qualification.yml` builds and qualifies all three targe
 drivers in this directory, and `release.yml` publishes those archives as official
 prereleases. No OpenSSL source enters the build; Linux Rust extensions link
 musl through the dynamic CRT (`-crt-static` is mandatory for cdylib/proc-macro artifacts) with `ld.lld` and no `kache` or `mold`; CPU floors
-are Broadwell-class x86-64, ARMv8-A with crypto extensions, and Apple M1.
+are x86-64-v3 with ADX, AES and PCLMULQDQ, ARMv8-A with crypto extensions, and Apple M1.
 The pinned Rust toolchain is nightly-2026-09-15.
 
 The sections below record the research history behind that decision.

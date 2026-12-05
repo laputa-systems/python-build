@@ -30,11 +30,11 @@ from buildsys.targets import Target, UnsupportedTargetError, native_target
 
 LINUX_CPU_BASELINES = {
     "aarch64-unknown-linux-musl": "-march=armv8-a+crypto",
-    "x86_64-unknown-linux-musl": "-march=broadwell",
+    "x86_64-unknown-linux-musl": "-march=x86-64-v3 -madx -maes -mpclmul",
 }
 LINUX_CPU_FEATURES = {
     "aarch64-unknown-linux-musl": {"aes", "pmull", "sha2", "asimd"},
-    "x86_64-unknown-linux-musl": {"aes", "pclmulqdq", "avx", "avx2", "bmi1", "bmi2", "fma", "movbe"},
+    "x86_64-unknown-linux-musl": {"adx", "aes", "pclmulqdq", "avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "abm", "movbe"},
 }
 TARGET_TRIPLE = "aarch64-unknown-linux-musl"
 OPENSSL_VERSION = "3.5.7"
@@ -242,7 +242,7 @@ def verify_thin_lto(toolchain: LinuxReferenceToolchain, target: Target, run_dir:
         "int main(void) { printf(\"%d\\n\", answer()); return answer() != 42; }\n",
         encoding="ascii",
     )
-    base = [toolchain.cc, "-O3", target.cpu_baseline_cflag, "-flto=thin"]
+    base = [toolchain.cc, "-O3", *target.cpu_baseline_cflag.split(), "-flto=thin"]
     run(
         [*base, "-c", str(library_source), "-o", str(object)],
         cwd=fixture,

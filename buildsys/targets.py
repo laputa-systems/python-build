@@ -70,10 +70,12 @@ def _describe(triple: str, **specific: str | bool) -> Target:
 TARGETS: dict[str, Target] = {
     "x86_64-unknown-linux-musl": _describe(
         "x86_64-unknown-linux-musl",
-        # Broadwell is the oldest x86-64 floor the TLS backend supports;
-        # Graviola requires AES-NI/PCLMULQDQ and the AVX2/BMI2 integer
-        # instructions its constant-time code is built for.
-        cpu_baseline_cflag="-march=broadwell",
+        # The fleet x86-64 floor: x86-64-v3 plus ADX, AES-NI and PCLMULQDQ.
+        # It covers what the TLS backend needs; Graviola requires
+        # AES-NI/PCLMULQDQ and the AVX2/BMI2/ADX integer instructions its
+        # constant-time code is built for. Several flags in one string:
+        # callers that build an argv split it.
+        cpu_baseline_cflag="-march=x86-64-v3 -madx -maes -mpclmul",
         openssl_configure_target="linux-x86_64",
         uv_arch="x86_64",
         uv_os="linux",

@@ -145,6 +145,26 @@ class RustLinkHardeningTests(unittest.TestCase):
                 self.assertIn("link-arg=-Wl,-z,relro", flags)
                 self.assertIn("link-arg=-Wl,-z,now", flags)
 
+    def test_linux_extensions_build_for_the_fleet_cpu_floor(self):
+        from buildsys.targets import TARGETS
+
+        expected = {
+            "x86_64-unknown-linux-musl": [
+                "-C", "target-cpu=x86-64-v3",
+                "-C", "target-feature=-crt-static,+adx,+aes,+pclmulqdq",
+            ],
+            "aarch64-unknown-linux-musl": [
+                "-C", "target-cpu=generic",
+                "-C", "target-feature=-crt-static,+aes,+sha2,+neon",
+            ],
+        }
+        for triple, cpu in expected.items():
+            with self.subTest(triple=triple):
+                flags = DRIVER.rust_flags(
+                    TARGETS[triple], rtls=False, static_unwinder=Path("/unwinder")
+                )
+                self.assertEqual(flags[:4], cpu)
+
     def test_linux_extensions_cannot_fall_back_to_libgcc_s_unwinding(self):
         from buildsys.targets import TARGETS
 

@@ -41,8 +41,8 @@ LINUX_ARCHITECTURES = {
         "machine": "x86_64",
         "docker_arch": "amd64",
         "platform": "linux/amd64",
-        "cpu_baseline": "-march=broadwell",
-        "cpu_features": {"aes", "pclmulqdq", "avx", "avx2", "bmi1", "bmi2", "fma", "movbe"},
+        "cpu_baseline": "-march=x86-64-v3 -madx -maes -mpclmul",
+        "cpu_features": {"adx", "aes", "pclmulqdq", "avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "abm", "movbe"},
     },
 }
 

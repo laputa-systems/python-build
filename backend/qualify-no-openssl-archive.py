@@ -116,10 +116,10 @@ LINUX_ARCHITECTURES = {
         "machine": "x86_64",
         "docker_arch": "amd64",
         "platform": "linux/amd64",
-        "cpu_baseline": "-march=broadwell",
-        "cpu_features": {"aes", "pclmulqdq", "avx", "avx2", "bmi1", "bmi2", "fma", "movbe"},
-        "rust_cpu": "broadwell",
-        "rust_features": (),
+        "cpu_baseline": "-march=x86-64-v3 -madx -maes -mpclmul",
+        "cpu_features": {"adx", "aes", "pclmulqdq", "avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "abm", "movbe"},
+        "rust_cpu": "x86-64-v3",
+        "rust_features": ("+adx", "+aes", "+pclmulqdq"),
         "bootstrap_lock": "linux-bootstrap-x86_64.json",
         "apk_arch": "x86_64",
     },
@@ -1621,7 +1621,7 @@ def build_experimental_manifest(
         if Path(configure_values.get("CC", "")).resolve() != locked_clang:
             raise QualificationDriverError("CPython configure arguments do not select locked clang")
         ldflags = configure_values.get("LDFLAGS", "")
-        if "-O3" not in shlex.split(cflags) or target.cpu_baseline_cflag not in shlex.split(cflags):
+        if "-O3" not in shlex.split(cflags) or not set(shlex.split(target.cpu_baseline_cflag)) <= set(shlex.split(cflags)):
             raise QualificationDriverError("CPython configure arguments omit the optimized CPU baseline")
         deployment_flag = f"-mmacosx-version-min={target.deployment_target}"
         if deployment_flag not in shlex.split(cflags) or deployment_flag not in shlex.split(ldflags):
@@ -1660,7 +1660,7 @@ def build_experimental_manifest(
         if configured_clang != locked_clang:
             raise QualificationDriverError("Linux CPython configure arguments do not use receipt clang")
         cflag_tokens = shlex.split(cflags)
-        if "-O3" not in cflag_tokens or target.cpu_baseline_cflag not in cflag_tokens:
+        if "-O3" not in cflag_tokens or not set(shlex.split(target.cpu_baseline_cflag)) <= set(cflag_tokens):
             raise QualificationDriverError(
                 f"Linux CPython configure flags omit the candidate {arch['cpu_baseline']} floor"
             )

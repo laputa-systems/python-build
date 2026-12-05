@@ -57,10 +57,10 @@ The normal Python imports use the RTLS and hashing adapters described in the
 digests remain available. MD5 and SHA-1 hashing APIs remain supported.
 
 The Linux profile uses ARMv8-A with crypto extensions on arm64 and
-Broadwell on x86-64, ThinLTO, `ld.lld`, shared libpython, and the GIL.
+x86-64-v3 with ADX, AES and PCLMULQDQ on x86-64, ThinLTO, `ld.lld`, shared libpython, and the GIL.
 Rust extensions link the musl dynamic CRT (`-crt-static`; static CRT cannot emit cdylib or proc-macro artifacts). Every arm64 CPU must expose AES,
-PMULL, SHA2, and ASIMD; every x86-64 CPU must expose AES, PCLMULQDQ, AVX,
-AVX2, BMI1, BMI2, FMA, and MOVBE.
+PMULL, SHA2, and ASIMD; every x86-64 CPU must expose ADX, AES, PCLMULQDQ, AVX,
+AVX2, BMI1, BMI2, F16C, FMA, LZCNT (`abm`), and MOVBE.
 Linux PGO, pip, ensurepip, and venv remain disabled. Build containers have no
 network interface except loopback and no default route.
 
