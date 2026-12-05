@@ -34,5 +34,9 @@ jobs:
         run: PYTHONDONTWRITEBYTECODE=1 uv run --frozen python -m unittest discover
       - name: controller tests
         run: make test-ci
+      - uses: laputa-systems/buildlib/setup@93bc21bee5531eab4793e7a66649767d8bdd4337 # v0.13.0
+        with:
+          tools: node
+          lock: .github/tools.lock.json
       - name: workflow script tests
         run: node --test '.github/workflows/scripts/*.test.ts'
