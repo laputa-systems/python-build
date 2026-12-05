@@ -74,8 +74,10 @@ not C Expat. Its source is the `expat-parity` entry in `sources.lock.json`:
 the GitHub archive of `laputa-systems/expat-parity` at the pinned commit,
 verified by SHA-256 and size and mirrored in `bootstrap-inputs` like every
 other pin. `buildsys.deporder.product_dependency_order` substitutes it for
-`expat`. The C `expat` pin remains an input of the OpenSSL reference build
-only, which still uses `dependency_order`.
+`expat`. The pin must include expat-parity D-071, which lets a parser have
+several external entity parsers created outside a handler; CPython's
+`test_pyexpat` creates two. The C `expat` pin remains an input of the
+OpenSSL reference build only, which still uses `dependency_order`.
 
 `backend/build-no-openssl.py --phase fetch` extracts the verified archive and
 fetches its locked crates into the run's `cargo-home`. The producer's
