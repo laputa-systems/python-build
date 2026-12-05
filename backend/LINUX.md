@@ -88,19 +88,25 @@ qualification, even if an archive or partial report exists.
 
 ## Run the prerelease workflow
 
-After pushing the tested revision to the default branch, dispatch the official
-release workflow:
+After pushing the tested revision to the default branch, dispatch the
+reference qualification workflow, then the official release workflow on the
+same commit:
 
 ```sh
+gh workflow run reference-qualification.yml --ref main
+gh run list --workflow reference-qualification.yml
+gh run watch <run-id> --exit-status
 gh workflow run release.yml --ref main
 gh run list --workflow release.yml
 gh run watch <run-id> --exit-status
 ```
 
-Linux jobs run on native `ubuntu-26.04` (amd64) and `ubuntu-26.04-arm`
-runners using the same Docker driver; the macOS job runs natively on
-`xcode-27`. Assembly validates the three artifacts and publishes them as an
-official prerelease tagged `release-<commit>`.
+In the reference workflow, Linux jobs run on native `ubuntu-26.04` (amd64) and
+`ubuntu-26.04-arm` runners using the same Docker driver; the macOS job runs
+natively on `xcode-27`. The release workflow refuses to run without a
+successful reference qualification of the same commit, downloads its three
+artifacts, validates them and publishes them as an official prerelease tagged
+`release-<commit>`.
 
 ## Verify a published prerelease
 

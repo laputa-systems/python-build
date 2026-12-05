@@ -39,7 +39,9 @@ python3 build/wheels.py fetch|build|check --target <triple> [--package NAME]
 ```
 
 `make build|fetch|package|test|verify|repro|lint` wrap these commands; `TARGET` is a Rust triple
-and defaults to the host. Releases come from `.github/workflows/release.yml`; the
+and defaults to the host. Releases come from `.github/workflows/release.yml`, which assembles the artifacts of a
+`.github/workflows/reference-qualification.yml` run of the same commit, the only workflow that builds
+the OpenSSL reference interpreter or runs the OpenSSL CLI; the
 `bootstrap-inputs` release is an input mirror outside the release contract and never uses a
 `release-` tag.
 
