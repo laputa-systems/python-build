@@ -15,7 +15,7 @@ class CLITests(unittest.TestCase):
                               cwd=ROOT, text=True, capture_output=True, check=False)
 
     def test_unsupported_target_fails_before_building(self):
-        result = self.invoke('build', '--target', 'riscv64-unknown-linux-musl')
+        result = self.invoke('build', '--target', 'unsupported-target')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('not implemented', result.stderr)
 
@@ -46,6 +46,6 @@ class CLITests(unittest.TestCase):
         self.assertIn('qualification', report)
 
     def test_verify_rejects_unsupported_target(self):
-        result = self.invoke('verify', '--target', 'riscv64-unknown-linux-musl')
+        result = self.invoke('verify', '--target', 'unsupported-target')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('not implemented', result.stderr)

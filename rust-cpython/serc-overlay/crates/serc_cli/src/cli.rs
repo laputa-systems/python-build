@@ -1352,14 +1352,10 @@ mod tests {
             |path| fs_err::metadata(path),
         )
         .unwrap_err();
-        let expected = if cfg!(windows) {
-            format!("failed to create {}:", cache_directory.display())
-        } else {
-            format!(
-                "failed to inspect {}:",
-                cache_directory.join("module.cpython-314.pyc").display()
-            )
-        };
+        let expected = format!(
+            "failed to inspect {}:",
+            cache_directory.join("module.cpython-314.pyc").display()
+        );
         assert!(error.starts_with(&expected), "{error}");
     }
 

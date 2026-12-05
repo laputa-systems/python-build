@@ -79,7 +79,7 @@ class TargetRegistryTests(unittest.TestCase):
 
     def test_unknown_triple_fails_closed(self) -> None:
         with self.assertRaises(UnsupportedTargetError):
-            target_for_triple("riscv64-unknown-linux-musl")
+            target_for_triple("unsupported-target")
 
     def test_target_for_triple_round_trips(self) -> None:
         target = target_for_triple("aarch64-unknown-linux-musl")
@@ -98,7 +98,7 @@ class TargetRegistryTests(unittest.TestCase):
     def test_docker_execution_mode_fails_closed_for_unknown_architecture(self) -> None:
         target = target_for_triple("aarch64-unknown-linux-musl")
         with self.assertRaises(UnsupportedTargetError):
-            docker_execution_mode(target, "riscv64")
+            docker_execution_mode(target, "unsupported-arch")
         with self.assertRaises(UnsupportedTargetError):
             docker_execution_mode(target_for_triple(MACOS_TRIPLE), "aarch64")
 
