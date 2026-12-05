@@ -364,3 +364,23 @@ class LinuxBuildContainerTests(unittest.TestCase):
         self.assertTrue(temporary.startswith(f"{DRIVER.CONTAINER_RUN}/"), temporary)
         self.assertIn(f"type=bind,source={run},target={DRIVER.CONTAINER_RUN}", arguments)
         self.assertTrue((run / Path(temporary).relative_to(DRIVER.CONTAINER_RUN)).is_dir())
+
+
+class RustFlagsTests(unittest.TestCase):
+    def test_rust_wheels_build_for_the_fleet_cpu_floor(self) -> None:
+        expected = {
+            "x86_64-unknown-linux-musl": [
+                "-C", "target-cpu=x86-64-v3", "-C", "target-feature=+adx,+aes,+pclmulqdq",
+            ],
+            "aarch64-unknown-linux-musl": [
+                "-C", "target-cpu=generic", "-C", "target-feature=+aes,+sha2,+neon",
+            ],
+        }
+        for triple, cpu in expected.items():
+            with self.subTest(triple=triple):
+                flags = DRIVER.rust_flags(TARGETS[triple], Path("/unwinder"))
+                self.assertEqual(flags[:4], cpu)
+        self.assertEqual(
+            DRIVER.rust_flags(TARGETS["aarch64-apple-darwin"], None),
+            ["-C", "target-cpu=apple-m1"],
+        )

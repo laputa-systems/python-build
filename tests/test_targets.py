@@ -26,7 +26,7 @@ class TargetRegistryTests(unittest.TestCase):
         self.assertIn("aarch64-unknown-linux-musl", TARGETS)
         self.assertEqual(
             target_for_triple("x86_64-unknown-linux-musl").cpu_baseline_cflag,
-            "-march=broadwell",
+            "-march=x86-64-v3 -madx -maes -mpclmul",
         )
         self.assertEqual(
             target_for_triple("aarch64-unknown-linux-musl").cpu_baseline_cflag,

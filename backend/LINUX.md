@@ -54,7 +54,7 @@ build consumes these inputs with networking disabled. Rust sources stay pinned
 by the experiment's source checks and Cargo locks. Production locks remain
 unchanged.
 
-The candidate uses `-march=armv8-a+crypto` on arm64 (`-march=broadwell` on
+The candidate uses `-march=armv8-a+crypto` on arm64 (`-march=x86-64-v3 -madx -maes -mpclmul` on
 x86-64), ThinLTO, `ld.lld`, shared libpython, and the GIL, with musl linked
 through the musl dynamic CRT into the Rust extensions. Linux PGO is disabled. Every arm64 CPU
 must expose AES, PMULL, SHA2, and ASIMD.

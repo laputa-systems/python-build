@@ -152,7 +152,7 @@ def rust_flags(target: Target, unwinder: Path | None) -> list[str]:
     if unwinder is None:
         raise WheelLaneError(f"{target.triple} Rust wheels link the locked LLVM's static libunwind")
     cpu = (
-        ["-C", "target-cpu=broadwell"]
+        ["-C", "target-cpu=x86-64-v3", "-C", "target-feature=+adx,+aes,+pclmulqdq"]
         if target.machine == "x86_64"
         else ["-C", "target-cpu=generic", "-C", "target-feature=+aes,+sha2,+neon"]
     )
