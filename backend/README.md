@@ -7,8 +7,9 @@ adoption is pending. For current open guarantees use [docs/roadmap.md](../docs/r
 not those historical status assertions.
 
 This is the official TLS and hashing backend: fully OpenSSL-free CPython
-3.15.1 distributions for macOS arm64 and Linux x86-64/arm64 musl, built by
-`release.yml` with the drivers in this directory. The sections below record the
+3.15.1 distributions for macOS arm64 and Linux x86-64/arm64 musl, built and qualified by
+`reference-qualification.yml` with the drivers in this directory and published by
+`release.yml`. The sections below record the
 research history and the evidence behind that decision.
 
 ## Current implementation
@@ -174,8 +175,8 @@ The remainder records the earlier prototype and adoption requirements.
 ## Decision
 
 Promoted: the OpenSSL-free backend is the official production
-distribution. `release.yml` builds and qualifies all three targets with the
-drivers in this directory and publishes the archives as official
+distribution. `reference-qualification.yml` builds and qualifies all three targets with the
+drivers in this directory, and `release.yml` publishes those archives as official
 prereleases. No OpenSSL source enters the build; Linux Rust extensions link
 musl through the dynamic CRT (`-crt-static` is mandatory for cdylib/proc-macro artifacts) with `ld.lld` and no `kache` or `mold`; CPU floors
 are Broadwell-class x86-64, ARMv8-A with crypto extensions, and Apple M1.

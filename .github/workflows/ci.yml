@@ -34,3 +34,5 @@ jobs:
         run: PYTHONDONTWRITEBYTECODE=1 uv run --frozen python -m unittest discover
       - name: controller tests
         run: make test-ci
+      - name: workflow script tests
+        run: node --test '.github/workflows/scripts/*.test.ts'

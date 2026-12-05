@@ -1,0 +1,320 @@
+name: reference-qualification
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.head_ref || github.run_id }}"
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
+env:
+  PYTHON_VERSION: "3.15.1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  RUST_TOOLCHAIN: "nightly-2026-09-15"
+
+jobs:
+  test:
+    name: Fast controller tests
+    runs-on: ubuntu-26.04-arm
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15.1"
+
+      - name: Run fast controller tests
+        run: python3.15 -m unittest discover -s tests
+
+  build-macos:
+    name: Build and qualify aarch64-apple-darwin against the OpenSSL reference
+    runs-on: xcode-27
+    needs: test
+    permissions:
+      contents: read
+    env:
+      CANDIDATE_RUN_DIR: ${{ github.workspace }}/.work/tmp/openssl-free-macos
+      REGRESSION_RUN_DIR: ${{ github.workspace }}/.work/tmp/openssl-free-macos-regression
+      ARCHIVE_RUN_DIR: ${{ github.workspace }}/.work/tmp/openssl-free-macos-archive
+      ARCHIVE_NAME: cpython-3.15.1-aarch64-apple-darwin-r2.tar.gz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15.1"
+
+      - name: Exclude task-local scratch
+        run: |
+          set -eu
+          exclude="$(git rev-parse --git-path info/exclude)"
+          if ! grep --quiet --fixed-strings --line-regexp ".work/" "$exclude"; then
+            printf '\n.work/\n' >> "$exclude"
+          fi
+          mkdir -p .work/tmp
+
+      - name: Cache verified build inputs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/objects
+            .cache/llvm
+          key: macos-inputs-${{ hashFiles('sources.lock.json', 'bootstrap.lock.json') }}
+          restore-keys: macos-inputs-
+
+      - name: Install missing host tools
+        run: |
+          set -eu
+          for formula in make pkgconf; do
+            if ! brew list --versions "$formula" >/dev/null 2>&1; then
+              brew install "$formula"
+            fi
+          done
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          set -eu
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain none
+          fi
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+          rustc --version
+
+      - name: Fetch locked inputs and LLVM
+        run: python3.15 build.py fetch --target aarch64-apple-darwin
+
+      - name: Build the OpenSSL reference interpreter
+        env:
+          TMPDIR: ${{ github.workspace }}/.work/tmp
+        run: |
+          set -eu
+          mkdir -p "$TMPDIR"
+          python3.15 build.py build --target aarch64-apple-darwin
+
+      - name: Build and qualify the native OpenSSL-free candidate
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+          TMPDIR: ${{ github.workspace }}/.work/tmp
+          PYTHON_BUILD_SOURCE_REVISION: ${{ github.sha }}
+          PYTHON_BUILD_SOURCE_DIRTY: "0"
+        run: |
+          set -eu
+          mkdir -p "$TMPDIR"
+          JOBS="$(getconf _NPROCESSORS_ONLN)"
+          python3.15 backend/build-no-openssl.py \
+            --phase fetch \
+            --run-dir "$CANDIDATE_RUN_DIR"
+          python3.15 backend/build-no-openssl.py \
+            --phase base \
+            --run-dir "$CANDIDATE_RUN_DIR" \
+            --jobs "$JOBS"
+          python3.15 backend/build-no-openssl.py \
+            --phase overlay \
+            --prefix "$CANDIDATE_RUN_DIR/prefix" \
+            --run-dir "$CANDIDATE_RUN_DIR" \
+            --jobs "$JOBS"
+          python3.15 backend/qualify-no-openssl-regressions.py \
+            --prefix "$CANDIDATE_RUN_DIR/relocated prefix" \
+            --run-dir "$REGRESSION_RUN_DIR" \
+            --jobs "$JOBS"
+          python3.15 backend/qualify-no-openssl-archive.py \
+            --prefix "$CANDIDATE_RUN_DIR/relocated prefix" \
+            --build-run-dir "$CANDIDATE_RUN_DIR" \
+            --reference-python "$GITHUB_WORKSPACE/build/stage/cpython-staged/install/bin/python3.15" \
+            --certdata "$CANDIDATE_RUN_DIR/cpython-source/Python-3.15.1/Lib/test/certdata" \
+            --regression-report "$REGRESSION_RUN_DIR/report.json" \
+            --run-dir "$ARCHIVE_RUN_DIR" \
+            --archive-name "$ARCHIVE_NAME" \
+            --manifest-name artifact.json
+
+      - name: Differential TLS against the OpenSSL reference
+        env:
+          REFERENCE_PYTHON: ${{ github.workspace }}/build/stage/cpython-staged/install/bin/python3.15
+          PRODUCT_PYTHON: ${{ env.CANDIDATE_RUN_DIR }}/relocated prefix/bin/python3.15
+          DIFFERENTIAL_DIR: ${{ github.workspace }}/.work/tmp/differential-aarch64-apple-darwin
+        run: python3.15 .github/scripts/run_differential.py --reference "$REFERENCE_PYTHON" --product "$PRODUCT_PYTHON" --output "$DIFFERENTIAL_DIR"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: differential-aarch64-apple-darwin
+          path: |
+            ${{ github.workspace }}/.work/tmp/differential-aarch64-apple-darwin/reference.json
+            ${{ github.workspace }}/.work/tmp/differential-aarch64-apple-darwin/product.json
+            ${{ github.workspace }}/.work/tmp/differential-aarch64-apple-darwin/differences.txt
+          if-no-files-found: error
+
+      - name: Promote the candidate to the official dist layout
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          python3.15 build/promote_openssl_free.py \
+            --run-dir "$CANDIDATE_RUN_DIR" \
+            --archive-dir "$ARCHIVE_RUN_DIR" \
+            --triple aarch64-apple-darwin \
+            --revision "$GITHUB_SHA" \
+            --archive-name "$ARCHIVE_NAME" \
+            --manifest-name artifact.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-aarch64-apple-darwin
+          path: dist/aarch64-apple-darwin
+          if-no-files-found: error
+
+      - name: Preserve failed qualification evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-openssl-free-aarch64-apple-darwin-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.CANDIDATE_RUN_DIR }}/logs/
+            ${{ env.REGRESSION_RUN_DIR }}/
+            ${{ env.ARCHIVE_RUN_DIR }}/
+          if-no-files-found: warn
+
+  build-linux:
+    strategy:
+      matrix:
+        include:
+          - runs-on: ubuntu-26.04
+            platform: linux/amd64
+            triple: x86_64-unknown-linux-musl
+            cache-scope: linux-amd64
+            runtime_image: alpine@sha256:d56c381f961d307a21b3ca004cf1e3910f106644aefb1f43e654c8a56c4fd395
+          - runs-on: ubuntu-26.04-arm
+            platform: linux/arm64
+            triple: aarch64-unknown-linux-musl
+            cache-scope: linux-arm64
+            runtime_image: alpine@sha256:260479a1cfaf304c4c20da7f8405d3ce313513dcd534bb743257bdd2fe0f3e2d
+    runs-on: ${{ matrix.runs-on }}
+    needs: test
+    permissions:
+      contents: read
+    env:
+      EXPERIMENT_RUN_DIR: ${{ github.workspace }}/.work/tmp/openssl-free-${{ matrix.cache-scope }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15.1"
+
+      - name: Exclude task-local scratch
+        run: |
+          set -eu
+          exclude="$(git rev-parse --git-path info/exclude)"
+          if ! grep --quiet --fixed-strings --line-regexp ".work/" "$exclude"; then
+            printf '\n.work/\n' >> "$exclude"
+          fi
+          mkdir -p .work/tmp
+
+      - name: Restore verified Linux inputs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/objects
+            .cache/bootstrap
+          key: linux-inputs-${{ matrix.cache-scope }}-${{ hashFiles('sources.lock.json', 'bootstrap.lock.json', 'backend/linux-bootstrap.lock.json', 'backend/linux-bootstrap-x86_64.json') }}
+          restore-keys: linux-inputs-${{ matrix.cache-scope }}-
+
+      - name: Run fast controller tests
+        env:
+          TMPDIR: ${{ github.workspace }}/.work/tmp
+        run: |
+          set -eu
+          mkdir -p "$TMPDIR"
+          python3.15 build.py controller-test
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build and qualify the native OpenSSL-free candidate
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+          TMPDIR: ${{ github.workspace }}/.work/tmp
+        run: |
+          set -eu
+          mkdir -p "$TMPDIR"
+          python3.15 backend/docker-linux.py \
+            --phase all \
+            --target "${{ matrix.triple }}" \
+            --run-dir "$EXPERIMENT_RUN_DIR" \
+            --jobs "$(getconf _NPROCESSORS_ONLN)" \
+            --source-revision "$GITHUB_SHA" \
+            --archive-name "cpython-${PYTHON_VERSION}-${{ matrix.triple }}-r2.tar.gz" \
+            --manifest-name artifact.json
+
+      - name: Differential TLS against the OpenSSL reference
+        env:
+          REFERENCE_PYTHON: ${{ env.EXPERIMENT_RUN_DIR }}/reference-build/prefix/bin/python3.15
+          PRODUCT_PYTHON: ${{ env.EXPERIMENT_RUN_DIR }}/relocated prefix/bin/python3.15
+          DIFFERENTIAL_DIR: ${{ github.workspace }}/.work/tmp/differential-${{ matrix.triple }}
+          RUNTIME_IMAGE: ${{ matrix.runtime_image }}
+          RUNTIME_PLATFORM: ${{ matrix.platform }}
+        run: python3.15 .github/scripts/run_differential.py --reference "$REFERENCE_PYTHON" --product "$PRODUCT_PYTHON" --output "$DIFFERENTIAL_DIR" --container-image "$RUNTIME_IMAGE" --container-platform "$RUNTIME_PLATFORM"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: differential-${{ matrix.triple }}
+          path: |
+            ${{ github.workspace }}/.work/tmp/differential-${{ matrix.triple }}/reference.json
+            ${{ github.workspace }}/.work/tmp/differential-${{ matrix.triple }}/product.json
+            ${{ github.workspace }}/.work/tmp/differential-${{ matrix.triple }}/differences.txt
+          if-no-files-found: error
+
+      - name: Validate qualification evidence and promote to dist
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+          TARGET: ${{ matrix.triple }}
+        run: |
+          set -eu
+          python3.15 .github/scripts/validate_experimental_artifact.py \
+            --directory "$EXPERIMENT_RUN_DIR/qualification/archive" \
+            --build-directory "$EXPERIMENT_RUN_DIR" \
+            --revision "$GITHUB_SHA" \
+            --manifest-name artifact.json
+          python3.15 build/promote_openssl_free.py \
+            --run-dir "$EXPERIMENT_RUN_DIR" \
+            --triple "$TARGET" \
+            --revision "$GITHUB_SHA" \
+            --archive-name "cpython-${PYTHON_VERSION}-${TARGET}-r2.tar.gz" \
+            --manifest-name artifact.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.triple }}
+          path: dist/${{ matrix.triple }}
+          if-no-files-found: error
+
+      - name: Preserve failed qualification evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-openssl-free-${{ matrix.triple }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.EXPERIMENT_RUN_DIR }}/logs/
+            ${{ env.EXPERIMENT_RUN_DIR }}/reference-build/logs/
+            ${{ env.EXPERIMENT_RUN_DIR }}/qualification/regression/*.log
+            ${{ env.EXPERIMENT_RUN_DIR }}/qualification/regression/report.json
+            ${{ env.EXPERIMENT_RUN_DIR }}/qualification/archive/*.json
+            ${{ env.EXPERIMENT_RUN_DIR }}/qualification/archive/contracts/logs/
+          if-no-files-found: warn
