@@ -6,10 +6,10 @@ if [ "$#" -ne 2 ]; then
     exit 2
 fi
 
-lane_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-repo_root=$(CDPATH= cd -- "$lane_dir/../.." && pwd)
-prefix=$(CDPATH= cd -- "$1" && pwd)
-source_root=$(CDPATH= cd -- "$2" && pwd)
+lane_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(CDPATH='' cd -- "$lane_dir/../.." && pwd)
+prefix=$(CDPATH='' cd -- "$1" && pwd)
+source_root=$(CDPATH='' cd -- "$2" && pwd)
 python="$prefix/bin/python3.15"
 stdlib="$prefix/lib/python3.15"
 dynload="$stdlib/lib-dynload"
@@ -82,4 +82,5 @@ TMPDIR="$work" "$python" -I -B -m test test_hashlib test_hmac
 TMPDIR="$work" "$python" -I -B -m unittest test.test_support.TestHashlibSupport
 TMPDIR="$work" "$python" -I -B "$lane_dir/testdrivers/allocation_failures.py"
 TMPDIR="$work" "$python" -I -B "$lane_dir/testdrivers/public_attributes.py"
+TMPDIR="$work" "$python" -I -B "$lane_dir/testdrivers/sha3_native.py"
 TMPDIR="$work" "$python" -E -s -B "$lane_dir/testdrivers/subinterpreters.py"

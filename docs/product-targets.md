@@ -11,7 +11,11 @@ target descriptions and target branching.
 | `aarch64-unknown-linux-musl` | Alpine base; laputa `llvm-prebuilt-musl` LLVM 23.1.5 | `-march=armv8-a+crypto` (AES, PMULL, SHA2, ASIMD); loader `/lib/ld-musl-aarch64.so.1` |
 
 macOS 27 is the only supported macOS release: the host floor and the artifact
-minimum are both 27.0, and macOS 26 and older are unsupported. Linux qualification
+minimum are both 27.0, and macOS 26 and older are unsupported. The images are
+not built for a lower floor (the fleet's 2026-11-29 platform decision), and they
+crash at startup on older macOS such as 15. Archive qualification asserts every
+Mach-O's `minos` against 27.0 and records it as `minos_by_image` in
+`product validation.json`. Linux qualification
 uses the locked Alpine image and complete APK closure in `bootstrap.lock.json`;
 package acquisition is verified before the network-disabled build.
 
@@ -29,7 +33,10 @@ The product is fully OpenSSL-free: its candidate excludes OpenSSL source
 and linkage; the pinned OpenSSL input serves the separate reference build.
 Compiled `_ssl` and `_hashlib` are disabled in `Modules/Setup.local`,
 and TLS plus hashing run on the RTLS/rustls-graviola backend built with the
-pinned nightly Rust toolchain. Rust extensions use the musl dynamic CRT
+pinned nightly Rust toolchain. The production RTLS lock pins both
+`rustls-graviola` 0.4.0 and Graviola 0.4.5 to Laputa Graviola revision
+`b14d9ac71479157c31c4f7eeb9cb87f541d20c91`; the research overlay remains
+separate. Rust extensions use the musl dynamic CRT
 (`-crt-static` is mandatory: rustc cannot emit cdylib/proc-macro artifacts
 with a static CRT); no glibc symbols may appear in any payload. Do not claim a
 build-time gain without a clean before-and-after measurement.

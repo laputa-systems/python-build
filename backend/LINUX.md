@@ -8,6 +8,20 @@ architecture. On Apple Silicon, use the daemon's arm64 VM for arm64 builds.
 The driver rejects a daemon whose architecture does not match `--target` and
 never uses emulation.
 
+Use a standalone clone, not a linked worktree. The driver mounts the checkout
+at `/work`, and the regression qualifier requires the relocated prefix to sit
+under the `.work/` of the repository named by Git's common directory. In a
+linked worktree that directory lies outside the mount, so qualification fails.
+
+Hosts that load the `rds` kernel module need one more control. With the module
+present, `test_socket`'s `RDSTest` opens real RDS sockets and `testPeek` blocks
+until the suite process times out; where the module is absent the tests skip.
+On such a host, run the driver with a `docker` wrapper on `PATH` that adds
+`--security-opt seccomp=<profile>` to `create` and `run`. The profile must equal
+the daemon's default and additionally fail `socket(AF_RDS, ...)` with
+`EAFNOSUPPORT`. Creating an RDS socket under the default profile loads the
+module, so do not probe a host for it that way.
+
 Add `.work/` to Git's local exclusions before creating scratch files:
 
 ```sh
@@ -74,19 +88,25 @@ qualification, even if an archive or partial report exists.
 
 ## Run the prerelease workflow
 
-After pushing the tested revision to the default branch, dispatch the official
-release workflow:
+After pushing the tested revision to the default branch, dispatch the
+reference qualification workflow, then the official release workflow on the
+same commit:
 
 ```sh
+gh workflow run reference-qualification.yml --ref main
+gh run list --workflow reference-qualification.yml
+gh run watch <run-id> --exit-status
 gh workflow run release.yml --ref main
 gh run list --workflow release.yml
 gh run watch <run-id> --exit-status
 ```
 
-Linux jobs run on native `ubuntu-26.04` (amd64) and `ubuntu-26.04-arm`
-runners using the same Docker driver; the macOS job runs natively on
-`xcode-27`. Assembly validates the three artifacts and publishes them as an
-official prerelease tagged `release-<commit>`.
+In the reference workflow, Linux jobs run on native `ubuntu-26.04` (amd64) and
+`ubuntu-26.04-arm` runners using the same Docker driver; the macOS job runs
+natively on `xcode-27`. The release workflow refuses to run without a
+successful reference qualification of the same commit, downloads its three
+artifacts, validates them and publishes them as an official prerelease tagged
+`release-<commit>`.
 
 ## Verify a published prerelease
 

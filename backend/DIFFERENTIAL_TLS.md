@@ -13,6 +13,15 @@ loaded) with leaf checking on; and 59 mutated PEM variants of the CA (truncation
 flips, wrong labels, CRLF, blank lines, text around the block) loaded as a trust
 anchor and converted with `PEM_cert_to_DER_cert`.
 
+The corpus is generated with the `openssl` CLI, so the check is an OpenSSL
+reference comparison and runs from the `reference-qualification.yml` workflow,
+never from ordinary CI or the release workflow. The workflow runs
+`.github/scripts/run_differential.py`, which generates the corpus, runs it under
+both interpreters (inside the locked musl image on Linux), requires the
+reference to be OpenSSL 3.5.7 and the product to be Rustls with identical case
+sets, and writes `reference.json`, `product.json` and `differences.txt` for the
+`differential-<target>` artifact. By hand:
+
 ```sh
 python3 backend/differential_tls.py corpus .work/tmp/dtls/corpus
 <openssl-reference-python> -I backend/differential_tls.py run .work/tmp/dtls/corpus ref.json

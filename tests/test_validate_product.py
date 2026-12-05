@@ -131,6 +131,27 @@ class MachOValidationTests(unittest.TestCase):
         self.assertFalse(report["ok"])
         self.assertTrue(report["platform_mismatches"])
 
+    def test_report_records_the_minimum_os_of_every_image(self) -> None:
+        report = self._report()
+
+        self.assertEqual(report["expected_minos"], "27.0")
+        self.assertEqual(
+            report["minos_by_image"],
+            {"bin/python3.15": "27.0", f"lib/{self.libpython.name}": "27.0"},
+        )
+
+    def test_report_names_every_image_that_is_below_the_floor(self) -> None:
+        self._write_images(minos=(15, 0))
+
+        report = self._report()
+
+        self.assertFalse(report["ok"])
+        self.assertEqual(set(report["minos_by_image"].values()), {"15.0"})
+        self.assertEqual(len(report["minos_mismatches"]), 2)
+        self.assertTrue(
+            all("expected 27.0, got 15.0" in item for item in report["minos_mismatches"])
+        )
+
     def test_wrong_minimum_os_fails(self) -> None:
         self._write_images(minos=(26, 0))
 

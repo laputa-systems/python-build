@@ -7,8 +7,9 @@ adoption is pending. For current open guarantees use [docs/roadmap.md](../docs/r
 not those historical status assertions.
 
 This is the official TLS and hashing backend: fully OpenSSL-free CPython
-3.15.1 distributions for macOS arm64 and Linux x86-64/arm64 musl, built by
-`release.yml` with the drivers in this directory. The sections below record the
+3.15.1 distributions for macOS arm64 and Linux x86-64/arm64 musl, built and qualified by
+`reference-qualification.yml` with the drivers in this directory and published by
+`release.yml`. The sections below record the
 research history and the evidence behind that decision.
 
 ## Current implementation
@@ -63,11 +64,11 @@ Certificate expiration includes the exact `notAfter` second. Canonical issuer
 names govern issuer selection, cycle detection, self-issued path-length checks,
 and CRL authority checks without changing signed bytes or keys.
 
-Legacy RSA/SHA1 root self-signatures use x509-parser's maintained Ring-backed
-verification API only during implicit-anchor classification. This restores valid
-Mozilla roots without enabling SHA1 for certificate paths or TLS signatures.
-The paired legacy-root test and all 82 security cases pass after this change.
-A root with a corrupted self-signature remains rejected, although OpenSSL
+Legacy RSA/SHA1 root self-signatures use Graviola's typed SHA1 context and
+verification-only RSA/SHA1 API only during implicit-anchor classification. This
+restores valid Mozilla roots without enabling SHA1 for certificate paths or TLS
+signatures. The paired valid/corrupted legacy-root test continues to require a
+valid self-signature for this implicit-anchor classification, although OpenSSL
 accepts its explicitly trusted copy without checking that self-signature.
 This deliberate restriction preserves the experiment's cryptographic
 self-signed-anchor invariant and remains a documented compatibility difference.
@@ -174,8 +175,8 @@ The remainder records the earlier prototype and adoption requirements.
 ## Decision
 
 Promoted: the OpenSSL-free backend is the official production
-distribution. `release.yml` builds and qualifies all three targets with the
-drivers in this directory and publishes the archives as official
+distribution. `reference-qualification.yml` builds and qualifies all three targets with the
+drivers in this directory, and `release.yml` publishes those archives as official
 prereleases. No OpenSSL source enters the build; Linux Rust extensions link
 musl through the dynamic CRT (`-crt-static` is mandatory for cdylib/proc-macro artifacts) with `ld.lld` and no `kache` or `mold`; CPU floors
 are Broadwell-class x86-64, ARMv8-A with crypto extensions, and Apple M1.
@@ -205,10 +206,11 @@ provide a production-ready OpenSSL replacement for CPython 3.15.1.
 provides a Python-level `ssl` adapter over rustls. The experiment vendors its
 2026.10.3 tag at commit `302423b49e494863d07630d50b15a9488ec85ef7` under
 `backend/vendor/rtls/` and replaces the native AWS-LC provider with
-[`rustls-graviola` 0.4.0](https://crates.io/crates/rustls-graviola/0.4.0),
-which uses Graviola 0.4.1. The dependency changes, Rust adapter changes, and
-lockfile update are in [`rtls-graviola.patch`](rtls-graviola.patch); the PyO3
-0.30.1 upgrade is in [`rtls-pyo3-0.30.patch`](rtls-pyo3-0.30.patch).
+[`rustls-graviola` 0.4.0](https://github.com/laputa-systems/graviola/tree/af681b3c6ddcc61b2aa450040a4263d81c528cfb/rustls-graviola),
+which uses Graviola 0.4.5 from the same pinned Laputa fork revision. The
+dependency changes, Rust adapter changes, and complete lockfile update are in
+[`rtls-graviola.patch`](rtls-graviola.patch); the PyO3 0.30.1 manifest and ABI
+metadata update is in [`rtls-pyo3-0.30.patch`](rtls-pyo3-0.30.patch).
 The recorded licenses are in
 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md). The RTLS patches remove
 the AWS-LC native build crates and add Graviola plus target support crates.
@@ -350,7 +352,7 @@ supporting. These candidate floors do not change the production target
 registry. Rust and C code must use the same declared CPU contract, and
 qualification must run on hardware that satisfies it.
 
-Graviola 0.4.1 declares Rust 1.89, Rust 2024 edition, and the license
+Graviola 0.4.5 declares Rust 1.89, Rust 2024 edition, and the license
 expression `Apache-2.0 OR ISC OR MIT-0`. `rustls-graviola` 0.4.0 declares Rust
 1.85. The upstream project has test-vector, fuzzing, and constant-time test
 work; formally verified routines cover selected cryptographic code, not the
@@ -367,7 +369,7 @@ locked Alpine toolchains and the approved product CPU floors. Check static
 linking, runtime assumptions, architecture requirements, and unexpected
 dynamic dependencies.
 
-Graviola's [compatibility table](https://github.com/ctz/graviola/blob/v/0.4.1/COMPATIBILITY.md)
+Graviola's [compatibility table](https://github.com/laputa-systems/graviola/blob/af681b3c6ddcc61b2aa450040a4263d81c528cfb/COMPATIBILITY.md)
 lists Broadwell as its x86-64 floor. That is a candidate constraint for a
 future build, not a reason to change the product baseline today.
 

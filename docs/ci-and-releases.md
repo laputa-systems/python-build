@@ -1,10 +1,33 @@
 # CI and releases
 
+Where OpenSSL may appear:
+
+| Workflow | Trigger | OpenSSL |
+| --- | --- | --- |
+| `ci.yml`, `lint.yml` | pull request, push | none |
+| `release.yml` | `workflow_dispatch` on the default branch | none; it builds nothing |
+| `reference-qualification.yml` | `workflow_dispatch` | the locked OpenSSL 3.5.7 reference interpreter, the `openssl` CLI that generates differential corpora and certificate fixtures |
+
+`.github/workflows/reference-qualification.yml` builds and qualifies the three
+targets. Each job builds the OpenSSL reference interpreter (macOS with
+`build.py build`, Linux with `backend/build-linux-reference.py` inside the
+locked Docker image), builds the OpenSSL-free candidate, qualifies the archive
+against the reference, runs the differential TLS corpus
+(`.github/scripts/run_differential.py`, see
+[DIFFERENTIAL_TLS.md](../backend/DIFFERENTIAL_TLS.md)) and uploads
+`dist-<target>` and `differential-<target>`. Fast controller tests run first.
+It runs only on `workflow_dispatch`, for any ref, and always builds the
+dispatching commit.
+
 `.github/workflows/release.yml` is the release workflow. It runs only on
 `workflow_dispatch`, and its preflight job rejects any ref other than the
-default branch. macOS build and smoke use `xcode-27`; Linux qualification uses
-native `ubuntu-26.04` amd64 and `ubuntu-26.04-arm` runners. `lint.yml` runs
-`make lint`. Fast controller tests run before builds.
+default branch. Preflight also requires a successful
+`reference-qualification.yml` run of the same commit and passes its run id to
+assembly, which downloads the three `dist-<target>` artifacts from that run. The
+release therefore ships the exact bytes the reference qualification checked.
+macOS smoke uses `xcode-27`; Linux smoke uses native `ubuntu-26.04` amd64 and
+`ubuntu-26.04-arm` runners. `lint.yml` runs `make lint`. Fast controller tests
+run before assembly.
 
 Assembly validates the exact three-target set, product version, built
 revision, LLVM policy, qualification verdicts, and archive digests before

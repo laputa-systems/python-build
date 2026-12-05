@@ -53,42 +53,44 @@ class UvInterpreterTests(unittest.TestCase):
             verify_identity(*outside_install)
 
 
+WORKFLOWS = ROOT / ".github" / "workflows"
+RELEASE_TARGETS = ("aarch64-apple-darwin", "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl")
+
+
+def pinned_actions(workflow: str) -> list[tuple[str, str]]:
+    return re.findall(r"^\s+uses: ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([^\s]+)", workflow, re.MULTILINE)
+
+
 class WorkflowContractTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+        self.workflow = (WORKFLOWS / "release.yml").read_text()
 
     def test_all_actions_use_full_commit_pins(self) -> None:
-        references = re.findall(r"^\s+uses: ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([^\s]+)", self.workflow, re.MULTILINE)
+        references = pinned_actions(self.workflow)
         self.assertTrue(references)
         for action, revision in references:
             with self.subTest(action=action):
                 self.assertRegex(revision, r"\A[0-9a-f]{40}\Z")
 
-    def test_preflight_and_tests_run_before_builds(self) -> None:
-        self.assertFalse((ROOT / ".github" / "workflows" / "build.yml").exists())
+    def test_preflight_and_tests_run_before_assembly(self) -> None:
+        self.assertFalse((WORKFLOWS / "build.yml").exists())
         preflight = self.workflow.index("  preflight:")
         tests = self.workflow.index("- name: Run fast controller tests")
-        macos_build = self.workflow.index("  build-macos:")
-        linux_build = self.workflow.index("  build-linux:")
+        assemble = self.workflow.index("  assemble:")
         self.assertLess(preflight, tests)
-        self.assertLess(tests, macos_build)
-        self.assertLess(tests, linux_build)
-        self.assertEqual(self.workflow.count("needs: [preflight, test]"), 2)
+        self.assertLess(tests, assemble)
+        self.assertEqual(self.workflow.count("needs: [preflight, test]"), 1)
         self.assertIn("workflow_dispatch:\n\npermissions: {}", self.workflow)
         self.assertIn('"$REF" != "refs/heads/$default_branch"', self.workflow)
 
     def test_targets_and_release_gate_use_current_contract(self) -> None:
         self.assertIn('PYTHON_VERSION: "3.15.1"', self.workflow)
-        self.assertEqual(self.workflow.count("runs-on: xcode-27"), 2)
+        self.assertEqual(self.workflow.count("runs-on: xcode-27"), 1)
         self.assertIn("- runs-on: ubuntu-26.04\n", self.workflow)
         self.assertIn("runs-on: ubuntu-26.04-arm", self.workflow)
         self.assertNotRegex(self.workflow, r"ubuntu-(latest|24\.04)")
-        self.assertIn("aarch64-apple-darwin", self.workflow)
-        self.assertIn("x86_64-unknown-linux-musl", self.workflow)
-        self.assertIn("aarch64-unknown-linux-musl", self.workflow)
-        self.assertIn("backend/build-no-openssl.py", self.workflow)
-        self.assertIn("backend/docker-linux.py", self.workflow)
-        self.assertIn("build/promote_openssl_free.py", self.workflow)
+        for target in RELEASE_TARGETS:
+            self.assertIn(target, self.workflow)
         self.assertIn('gh release create "$RELEASE_TAG" release/*', self.workflow)
         self.assertIn('--target "$GITHUB_SHA"', self.workflow)
         self.assertIn("--prerelease --verify-tag", self.workflow)
@@ -109,19 +111,45 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("brew upgrade", self.workflow)
         self.assertNotIn("openssl-free-linux-arm64", self.workflow)
 
+    def test_release_assembles_the_artifacts_of_the_reference_qualified_commit(self) -> None:
+        preflight = self.workflow.split("  test:", 1)[0]
+        self.assertIn("reference_run_id: ${{ steps.reference.outputs.run_id }}", preflight)
+        self.assertIn("REFERENCE_WORKFLOW: reference-qualification.yml", preflight)
+        self.assertIn("require-reference-qualification.ts", preflight)
+        assemble = self.workflow.split("  assemble:", 1)[1].split("  smoke-macos:", 1)[0]
+        self.assertIn("needs: [preflight, test]", assemble)
+        self.assertIn("actions: read", assemble)
+        for target in RELEASE_TARGETS:
+            with self.subTest(target=target):
+                self.assertIn(f"name: dist-{target}\n          path: dist/{target}\n          run-id: ", assemble)
+        self.assertEqual(assemble.count("run-id: ${{ needs.preflight.outputs.reference_run_id }}"), 3)
+        self.assertEqual(assemble.count("github-token: ${{ github.token }}"), 3)
+
+    def test_release_builds_nothing_and_runs_no_reference_openssl(self) -> None:
+        self.assertNotIn("  build-macos:", self.workflow)
+        self.assertNotIn("  build-linux:", self.workflow)
+        for forbidden in (
+            "build.py build",
+            "build.py fetch",
+            "backend/build-no-openssl.py",
+            "backend/docker-linux.py",
+            "backend/differential_tls.py",
+            "backend/qualify-no-openssl",
+            "build-linux-reference",
+            "--reference-python",
+            "RUST_TOOLCHAIN",
+            "OpenSSL reference",
+            "openssl version",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, self.workflow)
+
     def test_linux_smoke_images_match_locked_architecture_digests(self):
         lock = json.loads((ROOT / "bootstrap.lock.json").read_text())
         for arch in ("amd64", "arm64"):
             digest = lock["linux_toolchain"]["images"][arch]["digest"]
             with self.subTest(arch=arch):
                 self.assertIn(f"runtime_image: alpine@{digest}", self.workflow)
-
-    def test_build_jobs_bind_artifacts_to_the_checked_out_revision(self):
-        self.assertIn("PYTHON_BUILD_SOURCE_REVISION: ${{ github.sha }}", self.workflow)
-        self.assertIn("PYTHON_BUILD_SOURCE_DIRTY", self.workflow)
-        self.assertIn('--source-revision "$GITHUB_SHA"', self.workflow)
-        self.assertIn('--revision "$GITHUB_SHA"', self.workflow)
-        self.assertIn("build/promote_openssl_free.py", self.workflow)
 
     def test_uv_smokes_verify_exact_assets_and_fresh_install_paths(self) -> None:
         self.assertIn("UV_VERSION: \"0.13.4\"", self.workflow)
@@ -143,6 +171,87 @@ class WorkflowContractTests(unittest.TestCase):
             with self.subTest(digest=digest[:12]):
                 self.assertRegex(digest, r"\A[0-9a-f]{64}\Z")
                 self.assertIn(digest, self.workflow)
+
+
+class ReferenceWorkflowContractTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.workflow = (WORKFLOWS / "reference-qualification.yml").read_text()
+
+    def test_is_manual_only_and_named_for_the_reference(self) -> None:
+        self.assertTrue(self.workflow.startswith("name: reference-qualification\n"))
+        self.assertIn("on:\n  workflow_dispatch:\n\npermissions: {}", self.workflow)
+        self.assertNotIn("pull_request", self.workflow)
+        self.assertNotIn("push:", self.workflow)
+
+    def test_all_actions_use_full_commit_pins(self) -> None:
+        references = pinned_actions(self.workflow)
+        self.assertTrue(references)
+        for action, revision in references:
+            with self.subTest(action=action):
+                self.assertRegex(revision, r"\A[0-9a-f]{40}\Z")
+
+    def test_tests_run_before_builds(self) -> None:
+        tests = self.workflow.index("- name: Run fast controller tests")
+        macos_build = self.workflow.index("  build-macos:")
+        linux_build = self.workflow.index("  build-linux:")
+        self.assertLess(tests, macos_build)
+        self.assertLess(tests, linux_build)
+        self.assertEqual(self.workflow.count("needs: test"), 2)
+
+    def test_targets_use_current_contract(self) -> None:
+        self.assertIn('PYTHON_VERSION: "3.15.1"', self.workflow)
+        self.assertEqual(self.workflow.count("runs-on: xcode-27"), 1)
+        self.assertIn("- runs-on: ubuntu-26.04\n", self.workflow)
+        self.assertIn("runs-on: ubuntu-26.04-arm", self.workflow)
+        self.assertNotRegex(self.workflow, r"ubuntu-(latest|24\.04)")
+        for target in RELEASE_TARGETS:
+            self.assertIn(target, self.workflow)
+        self.assertIn("backend/build-no-openssl.py", self.workflow)
+        self.assertIn("backend/docker-linux.py", self.workflow)
+        self.assertIn("build/promote_openssl_free.py", self.workflow)
+        self.assertNotIn("3.14", self.workflow)
+        self.assertNotIn("macos-26", self.workflow)
+        self.assertNotIn("brew update", self.workflow)
+        self.assertNotIn("brew upgrade", self.workflow)
+        self.assertNotIn("openssl-free-linux-arm64", self.workflow)
+
+    def test_builds_the_reference_and_qualifies_every_target_against_it(self) -> None:
+        self.assertIn("name: Build the OpenSSL reference interpreter", self.workflow)
+        self.assertIn("python3.15 build.py build --target aarch64-apple-darwin", self.workflow)
+        self.assertIn("--reference-python", self.workflow)
+        self.assertIn("backend/qualify-no-openssl-archive.py", self.workflow)
+        self.assertEqual(self.workflow.count("name: Differential TLS against the OpenSSL reference"), 2)
+        self.assertEqual(self.workflow.count(".github/scripts/run_differential.py"), 2)
+        self.assertIn('--container-image "$RUNTIME_IMAGE"', self.workflow)
+        self.assertIn("--reference \"$REFERENCE_PYTHON\" --product \"$PRODUCT_PYTHON\"", self.workflow)
+
+    def test_uploads_the_artifacts_the_release_assembles(self) -> None:
+        self.assertIn("name: dist-aarch64-apple-darwin", self.workflow)
+        self.assertIn("name: dist-${{ matrix.triple }}", self.workflow)
+        self.assertIn("name: differential-${{ matrix.triple }}", self.workflow)
+        self.assertIn("name: differential-aarch64-apple-darwin", self.workflow)
+
+    def test_build_jobs_bind_artifacts_to_the_checked_out_revision(self) -> None:
+        self.assertIn("PYTHON_BUILD_SOURCE_REVISION: ${{ github.sha }}", self.workflow)
+        self.assertIn("PYTHON_BUILD_SOURCE_DIRTY", self.workflow)
+        self.assertIn('--source-revision "$GITHUB_SHA"', self.workflow)
+        self.assertIn('--revision "$GITHUB_SHA"', self.workflow)
+        self.assertIn("ref: ${{ github.sha }}", self.workflow)
+
+    def test_linux_runtime_images_match_locked_architecture_digests(self):
+        lock = json.loads((ROOT / "bootstrap.lock.json").read_text())
+        for arch in ("amd64", "arm64"):
+            digest = lock["linux_toolchain"]["images"][arch]["digest"]
+            with self.subTest(arch=arch):
+                self.assertIn(f"runtime_image: alpine@{digest}", self.workflow)
+
+
+class OrdinaryCiTests(unittest.TestCase):
+    def test_pull_request_and_lint_workflows_install_and_run_no_openssl(self) -> None:
+        for name in ("ci.yml", "lint.yml", "release.yml"):
+            workflow = (WORKFLOWS / name).read_text()
+            with self.subTest(workflow=name):
+                self.assertNotRegex(workflow, r"(?i)openssl|libssl|libcrypto")
 
 
 if __name__ == "__main__":

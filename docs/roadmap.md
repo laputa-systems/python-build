@@ -4211,6 +4211,7 @@ backlog:
 - P1: Complete the final three-platform release gate with P1–P5 receipts, exact archive checksums, source and tag identity, and failure accounting.
 - P2: Reproduce Linux x86-64 from two clean builds and collect two release runs; address build-path dependence separately.
 - P2: Complete crash-consistent publication through immutable generations and the `ACTIVE` switch.
+- P2: Relocate the shipped pkg-config files: `lib/pkgconfig/python*.pc` keep the builder's absolute `prefix`, so Meson's Python dependency cannot find `Python.h` in an installed archive. Write `prefix=${pcfiledir}/../..` during packaging, check it in archive qualification, and then drop `relocate_pkgconfig` from `build/wheels.py`.
 - P2: Complete TLS human or external review, seven PEM/DER differences, and broader SNI, shutdown and subinterpreter fuzzing.
 - P2: Share the pure hash and HMAC engine with production `backend/hashing` under OD13 and production gates.
 - P3: Re-derive the Linux qualification baseline, including controls, A/A, guards, memory and code-size denominator.

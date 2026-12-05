@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[1]
 SCRATCH = REPO / ".work" / "tmp"
@@ -12,6 +13,40 @@ SPEC = importlib.util.spec_from_file_location("no_openssl_build_driver", DRIVER_
 DRIVER = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = DRIVER
 SPEC.loader.exec_module(DRIVER)
+
+
+class LinuxIsolationTests(unittest.TestCase):
+    def test_sysfs_control_file_does_not_hide_real_interfaces(self):
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as temporary:
+            root = Path(temporary)
+            net = root / "net"
+            net.mkdir()
+            (net / "lo").mkdir()
+            (net / "bonding_masters").write_text("")
+            route = root / "route"
+            route.write_text("Iface Destination\n")
+            paths = {"/sys/class/net": net, "/proc/net/route": route}
+            environment = {
+                "PYTHON_BUILD_BUILD_MODE": "sealed",
+                "PYTHON_BUILD_ISOLATION": "docker-network-none",
+            }
+            with patch.object(DRIVER, "Path", side_effect=paths.__getitem__), patch.dict(
+                "os.environ", environment
+            ):
+                self.assertEqual(DRIVER.linux_isolation()["interfaces"], ["lo"])
+                (net / "eth0").symlink_to(net / "lo", target_is_directory=True)
+                with self.assertRaisesRegex(DRIVER.BuildError, "only loopback"):
+                    DRIVER.linux_isolation()
+                (net / "eth0").unlink()
+                route.write_text("Iface Destination\nlo 00000000\n")
+                with self.assertRaisesRegex(DRIVER.BuildError, "only loopback"):
+                    DRIVER.linux_isolation()
+
+
+class RustLicenseHelperTests(unittest.TestCase):
+    def test_load_rust_license_helper(self):
+        helper = DRIVER.load_rust_license_helper()
+        self.assertTrue(callable(helper.install_rust_licenses))
 
 
 class RtlsSourceSnapshotTests(unittest.TestCase):
@@ -78,6 +113,20 @@ class RtlsSourceSnapshotTests(unittest.TestCase):
         (self.inputs / "rtls-source.sha256").unlink()
         with self.assertRaisesRegex(DRIVER.BuildError, "digest is missing"):
             DRIVER.verify_rtls_source_snapshot(self.run_dir)
+
+
+class Sha3OverlayTests(unittest.TestCase):
+    def test_rejects_a_base_without_one_shared_sha3_module(self):
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as temporary:
+            root = Path(temporary)
+            dynload = root / "lib/python3.15/lib-dynload"
+            dynload.mkdir(parents=True)
+            for count in (0, 2):
+                with self.subTest(module_count=count):
+                    for index in range(count):
+                        (dynload / f"_sha3.{index}.so").touch()
+                    with self.assertRaisesRegex(DRIVER.BuildError, "expected one shared _sha3 extension"):
+                        DRIVER.install_sha3_extension(root, root, root, None, None)
 
 
 class RustLinkHardeningTests(unittest.TestCase):
