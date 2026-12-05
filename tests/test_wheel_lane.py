@@ -248,7 +248,7 @@ class LockTests(unittest.TestCase):
                        cached_for("matplotlib", cache_path="../qhull.tgz"),
                        cached_for("matplotlib", cache_path="/qhull.tgz"),
                        cached_for("matplotlib", cache_path="sub//qhull.tgz"),
-                       cached_for("matplotlib", cache_path="extra.tgz", target="riscv64-unknown-linux-musl")):
+                       cached_for("matplotlib", cache_path="extra.tgz", target="unsupported-target")):
             with self.assertRaises(WheelLaneError):
                 load_lock(self.rewritten(change))
 

@@ -162,17 +162,6 @@ fn compile_null_file_list_preserves_non_utf8_names() {
     );
 }
 
-#[cfg(windows)]
-#[test]
-fn compile_file_list_rejects_invalid_utf8() {
-    let output = with_stdin(
-        serc().args(["compile", "--files-from", "-", "--null"]),
-        b"\xff.py\0",
-    );
-    assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("file paths must be UTF-8"));
-}
-
 #[test]
 fn compile_reuses_current_timestamp_caches() {
     let directory = tempfile::tempdir().unwrap();

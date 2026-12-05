@@ -191,8 +191,8 @@ class BenchmarkInputDispatchTests(unittest.TestCase):
             multiarch="arm64-apple-darwin", macos_version="27.0.0",
         )
         linux = self._identity(
-            (3, 16), "linux-x86_64", "cpython-316-x86_64-linux-gnu",
-            libc="glibc", multiarch="x86_64-linux-gnu",
+            (3, 16), "linux-x86_64", "cpython-316-glibc-linux",
+            libc="glibc",
         )
 
         self.assertEqual(_select_input_lock((macos, macos), {"macros"}), MACOS_CP316_LOCK_PATH)
@@ -208,8 +208,8 @@ class BenchmarkInputDispatchTests(unittest.TestCase):
             libc="musl", multiarch="x86_64-alpine-linux-musl",
         )
         linux_glibc = self._identity(
-            (3, 15), "linux-x86_64", "cpython-315-x86_64-linux-gnu",
-            libc="glibc", multiarch="x86_64-linux-gnu",
+            (3, 15), "linux-x86_64", "cpython-315-glibc-linux",
+            libc="glibc",
         )
 
         with self.assertRaisesRegex(ValueError, "do not support workload groups: pyperformance"):
