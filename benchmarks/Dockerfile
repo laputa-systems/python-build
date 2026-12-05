@@ -11,7 +11,7 @@ RUN apk add --no-cache --repository=https://mirror.17166969.xyz/current/alpine/v
       libstdc++=15.2.0-r5 \
       perf=7.1.5-r0 \
       procps-ng=4.0.6-r0 \
-      python3=3.14.10-r1 \
+      python3=3.14.10-r2 \
       tar=1.35-r5 \
     && [ "$(uname -m)" = "x86_64" ] \
     || (echo "benchmark image is Linux amd64 only" >&2; exit 1)
