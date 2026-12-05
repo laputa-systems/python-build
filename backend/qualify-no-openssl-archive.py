@@ -1521,7 +1521,7 @@ def build_experimental_manifest(
     effective_compatibility: dict,
     research_driver,
 ) -> dict:
-    from buildsys.deporder import dependency_order
+    from buildsys.deporder import product_dependency_order
     from buildsys.inputs import Cache, canonical_json, locked_inputs, pin_identity
 
     source_dir = base_build_run_dir / "cpython-source" / f"Python-{PRODUCT.version_string}"
@@ -1667,7 +1667,7 @@ def build_experimental_manifest(
 
     pins = {entry.name: entry for entry in locked_inputs(COMMON_ROOT / "sources.lock.json")}
     c_names = tuple(
-        name for name in dependency_order(target) if name not in {"pkgconf", "openssl"}
+        name for name in product_dependency_order(target) if name not in {"pkgconf", "openssl"}
     )
     c_inputs = []
     cache = Cache(COMMON_ROOT / ".cache")

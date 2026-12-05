@@ -34,6 +34,10 @@ LINUX_CPU_FEATURES = {
 RTLS_REVISION = "302423b49e494863d07630d50b15a9488ec85ef7"
 RTLS_VENDOR = REPO / "backend" / "vendor" / "rtls"
 RTLS_PATCHES = ("rtls-graviola.patch", "rtls-pyo3-0.30.patch")
+EXPAT_PRODUCER = "expat-parity"
+EXPAT_PRODUCER_VERSION = "expat_2.10.0"
+EXPAT_PRODUCER_HEADERS = ("expat.h", "expat_external.h")
+C_EXPAT_SYMBOLS = ("XmlPrologStateInit", "XmlInitEncoding", "XmlParseXmlDecl")
 RUST_VERSION = "1.100.0-nightly"
 RUST_CHANNEL = "nightly-2026-09-15"
 DISABLED_MODULES = ("_ssl", "_hashlib")
@@ -208,15 +212,17 @@ def is_openssl_dependency(dependency: str) -> bool:
     return name.startswith(("libssl", "libcrypto")) or "openssl" in name
 
 
-def build_dependencies(run_dir: Path, dependency_prefix: Path, cache, pins, target, toolchain) -> tuple[str, ...]:
-    from buildsys.deporder import dependency_order
+def build_dependencies(
+    run_dir: Path, dependency_prefix: Path, cache, pins, target, toolchain, rust: tuple[Path, Path],
+) -> tuple[str, ...]:
+    from buildsys.deporder import product_dependency_order
     from buildsys.recipes import BuildError as RecipeBuildError
     from buildsys.recipes import Recipe, build_recipe
 
     driver = load_dependency_driver()
     names = tuple(
         name
-        for name in dependency_order(target)
+        for name in product_dependency_order(target)
         if name not in {"pkgconf", "openssl"}
     )
     if "openssl" in names:
@@ -227,6 +233,12 @@ def build_dependencies(run_dir: Path, dependency_prefix: Path, cache, pins, targ
     dependency_work.mkdir()
     logs = run_dir / "logs" / "dependencies"
     for name in names:
+        if name == EXPAT_PRODUCER:
+            print(f"BUILD dependency {name} {pins[name].version}", flush=True)
+            build_expat_producer(
+                run_dir, dependency_prefix, entries[name], *rust, target, toolchain
+            )
+            continue
         recipe = Recipe(
             name=name,
             layout=driver.RECIPE_LAYOUTS[name],
@@ -277,6 +289,7 @@ def build_cpython(
     from buildsys.cpython import (
         CPYTHON_PGO_HASH_SEED,
         configuration,
+        owned_expat_environment,
         pgo_profile_task,
     )
     from buildsys.inputs import safe_extract
@@ -306,6 +319,7 @@ def build_cpython(
         raise BuildError("CPython configure arguments still enable OpenSSL")
     for name in OPENSSL_ENVIRONMENT:
         environment.pop(name, None)
+    environment.update(owned_expat_environment(dependency_prefix, target))
     if not target.is_macos:
         environment["LDFLAGS"] = environment["LDFLAGS"] + " -flto=thin"
     llvm_profdata = Path(toolchain.cc).with_name("llvm-profdata")
@@ -857,9 +871,11 @@ def fetch_rust_inputs(
         }
     )
     environment.pop("CARGO_NET_OFFLINE", None)
+    producer = stage_expat_producer(run_dir / "expat-parity-fetch")
     manifests = (
         ("RTLS", checkout / "rust" / "Cargo.toml"),
         ("hashing", hashing_build / "Cargo.toml"),
+        (EXPAT_PRODUCER, producer / "Cargo.toml"),
     )
     for name, manifest in manifests:
         build_std = (
@@ -963,6 +979,189 @@ def rust_flags(target, *, rtls: bool, static_unwinder: Path | None = None) -> li
     return flags
 
 
+def rust_build_environment(
+    cargo_home: Path,
+    target_dir: Path,
+    run_dir: Path,
+    rustc: Path,
+    target,
+    toolchain,
+    rustflags: list[str],
+) -> dict[str, str]:
+    environment = os.environ.copy()
+    linker_environment_key = (
+        f"CARGO_TARGET_{target.triple.upper().replace('-', '_')}_LINKER"
+    )
+    for key in tuple(environment):
+        if key in {"RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS"} or (
+            key.startswith("CARGO_TARGET_")
+            and key.endswith(("_RUSTFLAGS", "_LINKER"))
+        ):
+            environment.pop(key)
+    environment.update(
+        {
+            "CARGO_HOME": str(cargo_home),
+            "CARGO_NET_OFFLINE": "true",
+            "CARGO_TARGET_DIR": str(target_dir),
+            "CC": toolchain.cc,
+            "CXX": toolchain.cxx,
+            "AR": toolchain.ar,
+            "RANLIB": toolchain.ranlib,
+            "MACOSX_DEPLOYMENT_TARGET": target.deployment_target,
+            "RUSTFLAGS": " ".join(rustflags),
+            "RUSTC": str(rustc),
+            "SDKROOT": toolchain.sdkroot,
+            "TMPDIR": str(run_dir / "tmp"),
+            linker_environment_key: toolchain.cc,
+        }
+    )
+    return environment
+
+
+def stage_expat_producer(destination: Path) -> Path:
+    from buildsys.inputs import Cache, locked_inputs, safe_extract
+
+    pins = {entry.name: entry for entry in locked_inputs(REPO / "sources.lock.json")}
+    blob = Cache(repository_common_root() / ".cache").require(pins[EXPAT_PRODUCER])
+    return expat_producer_root(safe_extract(blob, destination))
+
+
+def expat_producer_root(extracted: Path) -> Path:
+    roots = list(extracted.iterdir())
+    if len(roots) != 1 or not (roots[0] / "Cargo.lock").is_file():
+        raise BuildError(f"{EXPAT_PRODUCER} archive must hold one Cargo workspace: {extracted}")
+    return roots[0]
+
+
+def build_expat_producer(
+    run_dir: Path,
+    dependency_prefix: Path,
+    blob: Path,
+    cargo: Path,
+    rustc: Path,
+    target,
+    toolchain,
+) -> None:
+    from buildsys.cpython import OWNED_EXPAT_UNWINDER
+    from buildsys.inputs import safe_extract
+    from buildsys.recipes import BuildError as RecipeBuildError
+    from buildsys.recipes import run
+
+    if not (run_dir / "expat-parity-fetch").is_dir():
+        raise BuildError(f"{EXPAT_PRODUCER} Rust inputs are missing; run the separate --phase fetch first")
+    work = run_dir / "dependency-work" / EXPAT_PRODUCER
+    source = expat_producer_root(safe_extract(blob, work / "source"))
+    static_unwinder = None if target.is_macos else rust_static_unwinder(toolchain.cc, target, run_dir)
+    target_dir = work / "cargo-target"
+    environment = rust_build_environment(
+        run_dir / "cargo-home",
+        target_dir,
+        run_dir,
+        rustc,
+        target,
+        toolchain,
+        rust_flags(target, rtls=False, static_unwinder=static_unwinder),
+    )
+    environment.update(
+        {
+            "PATH": os.pathsep.join((str(rustc.parent), environment.get("PATH", ""))),
+            "CARGO_PROFILE_RELEASE_DEBUG": "0",
+            "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1",
+            "CARGO_PROFILE_RELEASE_PANIC": "unwind",
+        }
+    )
+    command = [
+        str(cargo), "build", "--release", "--verbose", "--offline", "--locked",
+        "--jobs", str(toolchain.jobs), "-p", "expat-capi", "--target", target.triple,
+    ]
+    if not target.is_macos:
+        command.extend(LINUX_RUST_BUILD_STD)
+    try:
+        run(command, cwd=source, env=environment, log=run_dir / "logs" / "dependencies" / EXPAT_PRODUCER / "cargo.log")
+    except RecipeBuildError as error:
+        raise BuildError(f"{EXPAT_PRODUCER} static library build failed: {error}") from error
+    archive = target_dir / target.triple / "release" / "libexpat_capi.a"
+    headers = source / "crates" / "expat-oracle" / "vendor" / "expat" / "lib"
+    (dependency_prefix / "lib").mkdir(parents=True, exist_ok=True)
+    (dependency_prefix / "include").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(archive, dependency_prefix / "lib" / "libexpat.a")
+    for header in EXPAT_PRODUCER_HEADERS:
+        shutil.copyfile(headers / header, dependency_prefix / "include" / header)
+    if static_unwinder is not None:
+        unwinder = dependency_prefix / OWNED_EXPAT_UNWINDER
+        unwinder.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(static_unwinder / "libunwind.a", unwinder)
+
+
+def image_symbols(nm: str, image: Path) -> set[str]:
+    result = subprocess.run(
+        [nm, "--defined-only", "--format=just-symbols", str(image)],
+        capture_output=True, text=True, timeout=120, check=False,
+    )
+    if result.returncode:
+        raise BuildError(f"cannot read symbols of {image}: {result.stderr.strip()}")
+    return {line.strip().removeprefix("_") for line in result.stdout.splitlines() if line.strip()}
+
+
+def verify_owned_expat(prefix: Path, run_dir: Path, target, toolchain) -> dict:
+    from buildsys import macho
+    from buildsys.product import PRODUCT
+
+    stdlib = PRODUCT.stdlib(prefix)
+    dynload = stdlib / "lib-dynload"
+    pyexpat = sorted(dynload.glob("pyexpat.*so"))
+    if len(pyexpat) != 1:
+        raise BuildError(f"expected one pyexpat extension, found {pyexpat}")
+    if target.is_macos:
+        from buildsys.macho import find_machos
+        images = find_machos(prefix)
+        expat_loads = {
+            str(image): dependency
+            for image in images
+            for dependency in macho.dependencies(image)
+            if "expat" in Path(dependency).name.lower()
+        }
+    else:
+        from buildsys.relocate import find_elfs
+        images = find_elfs(prefix)
+        expat_loads = {
+            str(image): line
+            for image in images
+            for line in subprocess.run(
+                ["llvm-readelf", "-dW", str(image)], capture_output=True, text=True, check=True,
+            ).stdout.splitlines()
+            if "(NEEDED)" in line and "expat" in line.lower()
+        }
+    if expat_loads:
+        raise BuildError(f"the product loads a shared Expat library: {expat_loads}")
+    owners = {}
+    for image in images:
+        symbols = image_symbols(toolchain.nm, image)
+        c_expat = sorted(symbols.intersection(C_EXPAT_SYMBOLS))
+        if c_expat:
+            raise BuildError(f"{image} contains C Expat symbols: {c_expat}")
+        if "XML_ParserCreate" in symbols:
+            owners[str(image)] = any("expat_capi" in symbol for symbol in symbols)
+    if owners != {str(pyexpat[0]): True}:
+        raise BuildError(f"the Rust Expat producer must be linked only into pyexpat: {owners}")
+    result = subprocess.run(
+        [
+            str(PRODUCT.interpreter(prefix)), "-I", "-S", "-B", "-c",
+            ("import pyexpat, xml.etree.ElementTree as ET; "
+             f"assert pyexpat.EXPAT_VERSION == {EXPAT_PRODUCER_VERSION!r}, pyexpat.EXPAT_VERSION; "
+             "assert ET.fromstring('<a b=\"c\"><d/></a>').find('d') is not None"),
+        ],
+        cwd=run_dir,
+        env={"HOME": str(run_dir / "home"), "TMPDIR": str(run_dir / "tmp"),
+             **({} if target.is_macos else {"LD_LIBRARY_PATH": str(prefix / "lib")})},
+        capture_output=True, text=True, timeout=60, check=False,
+    )
+    if result.returncode:
+        raise BuildError(f"the owned Expat import check failed: {result.stdout}{result.stderr}")
+    print(f"CHECK pyexpat links {EXPAT_PRODUCER} and no C Expat ({len(images)} images)", flush=True)
+    return {"pyexpat": str(pyexpat[0]), "images_checked": len(images)}
+
+
 def build_rust_extension(
     cargo: Path,
     rustc: Path,
@@ -988,36 +1187,12 @@ def build_rust_extension(
         rtls=rtls,
         static_unwinder=None if target.is_macos else rust_static_unwinder(toolchain.cc, target, run_dir),
     )
-    environment = os.environ.copy()
-    linker_environment_key = (
-        f"CARGO_TARGET_{target.triple.upper().replace('-', '_')}_LINKER"
+    environment = rust_build_environment(
+        cargo_home, target_dir, run_dir, rustc, target, toolchain, rustflags
     )
-    for key in tuple(environment):
-        if key in {"RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS"} or (
-            key.startswith("CARGO_TARGET_")
-            and key.endswith(("_RUSTFLAGS", "_LINKER"))
-        ):
-            environment.pop(key)
-    environment.update(
-        {
-            "CARGO_HOME": str(cargo_home),
-            "CARGO_NET_OFFLINE": "true",
-            "CARGO_TARGET_DIR": str(target_dir),
-            "CC": toolchain.cc,
-            "CXX": toolchain.cxx,
-            "AR": toolchain.ar,
-            "RANLIB": toolchain.ranlib,
-            "MACOSX_DEPLOYMENT_TARGET": target.deployment_target,
-            "PYO3_PYTHON": str(python),
-            "RUSTFLAGS": " ".join(rustflags),
-            "RUSTC": str(rustc),
-            "SDKROOT": toolchain.sdkroot,
-            "TMPDIR": str(run_dir / "tmp"),
-        }
-    )
+    environment["PYO3_PYTHON"] = str(python)
     if kache is not None:
         environment["RUSTC_WRAPPER"] = str(kache)
-    environment[linker_environment_key] = toolchain.cc
     if not target.is_macos:
         environment["LD_LIBRARY_PATH"] = str(python.parent.parent / "lib")
     if rtls:
@@ -1559,7 +1734,7 @@ def verify_linux_overlay(prefix: Path, run_dir: Path, target) -> None:
 
 def write_linux_receipt(run_dir: Path, target, toolchain, isolation: dict, commands: dict) -> None:
     from buildsys.cpython import configuration
-    from buildsys.deporder import dependency_order
+    from buildsys.deporder import product_dependency_order
     from buildsys.inputs import Cache, locked_inputs
 
     compiler = {}
@@ -1580,7 +1755,7 @@ def write_linux_receipt(run_dir: Path, target, toolchain, isolation: dict, comma
         for path in sorted((REPO / "backend" / "cpython-linux-patches").glob("*.patch"))
     ]
     pins = {pin.name: pin for pin in locked_inputs(REPO / "sources.lock.json")}
-    names = ("cpython", *tuple(name for name in dependency_order(target) if name not in {"pkgconf", "openssl"}), "certifi-ca")
+    names = ("cpython", *tuple(name for name in product_dependency_order(target) if name not in {"pkgconf", "openssl"}), "certifi-ca")
     cache = Cache(repository_common_root() / ".cache")
     source["c_inputs"] = []
     for name in names:
@@ -1657,7 +1832,10 @@ def run_linux(args, target, toolchain) -> int:
             prefix = require_work_path(args.prefix)
             verify_base_prefix(prefix, run_dir)
         else:
-            prefix = build_base(run_dir, repository_common_root() / ".cache", target, toolchain, pgo=False)
+            cargo, rustc, _ = rust_toolchain()
+            prefix = build_base(
+                run_dir, repository_common_root() / ".cache", target, toolchain, (cargo, rustc), pgo=False
+            )
         if args.phase in {"overlay", "all"}:
             cargo, rustc, kache = rust_toolchain()
             rtls, hashing = require_fetched_rust_inputs(run_dir, args.hashing_source)
@@ -1673,7 +1851,9 @@ def run_linux(args, target, toolchain) -> int:
     return 0
 
 
-def build_base(run_dir: Path, cache_root: Path, target, toolchain, *, pgo: bool) -> Path:
+def build_base(
+    run_dir: Path, cache_root: Path, target, toolchain, rust: tuple[Path, Path], *, pgo: bool,
+) -> Path:
     from buildsys.bootstrap import lto_smoke_test
     from buildsys.inputs import Cache, InputError, locked_inputs
 
@@ -1691,17 +1871,17 @@ def build_base(run_dir: Path, cache_root: Path, target, toolchain, *, pgo: bool)
         verify_linux_lto(toolchain, run_dir)
     pins = {entry.name: entry for entry in locked_inputs(REPO / "sources.lock.json")}
     cache = Cache(cache_root)
-    from buildsys.deporder import dependency_order
+    from buildsys.deporder import product_dependency_order
 
     dependencies = tuple(
-        name for name in dependency_order(target) if name not in {"pkgconf", "openssl"}
+        name for name in product_dependency_order(target) if name not in {"pkgconf", "openssl"}
     )
     try:
         inputs = source_inputs(cache, pins, (*dependencies, "cpython", "certifi-ca"))
     except InputError as error:
         raise BuildError(f"locked source input is unavailable: {error}") from error
     dependency_prefix = run_dir / "private"
-    build_dependencies(run_dir, dependency_prefix, cache, pins, target, toolchain)
+    build_dependencies(run_dir, dependency_prefix, cache, pins, target, toolchain, rust)
     prefix = run_dir / "prefix"
     build_cpython(
         run_dir,
@@ -1715,6 +1895,7 @@ def build_base(run_dir: Path, cache_root: Path, target, toolchain, *, pgo: bool)
     )
     enforce_candidate_exclusions(prefix)
     verify_base_prefix(prefix, run_dir)
+    verify_owned_expat(prefix, run_dir, target, toolchain)
     print(f"OK no-OpenSSL CPython base -> {prefix}", flush=True)
     return prefix
 
@@ -1829,22 +2010,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"FETCHED no-OpenSSL Rust inputs -> {run_dir}")
             return 0
 
-        if args.phase in {"all", "overlay"} and args.inside_sandbox:
+        if args.inside_sandbox:
             cargo, rustc, kache = args.cargo_bin, args.rustc_bin, args.kache_bin
             if not all(path is not None and path.is_file() for path in (cargo, rustc)):
                 raise BuildError("sealed Rust build tools were not provided")
-        elif args.phase in {"all", "overlay"}:
-            _, args.hashing_source = validate_adapter_sources(args.hashing_source)
-            cargo, rustc, kache = rust_toolchain()
         else:
-            cargo = rustc = kache = None
+            if args.phase in {"all", "overlay"}:
+                _, args.hashing_source = validate_adapter_sources(args.hashing_source)
+            cargo, rustc, kache = rust_toolchain()
 
         if args.inside_sandbox:
             run_dir = require_work_path(args.run_dir)
             target = native_target()
             cache_root = common_root / ".cache"
             if args.phase == "base" or args.phase == "all":
-                prefix = build_base(run_dir, cache_root, target, toolchain, pgo=args.pgo)
+                prefix = build_base(run_dir, cache_root, target, toolchain, (cargo, rustc), pgo=args.pgo)
             elif args.phase == "overlay":
                 prefix = require_work_path(args.prefix)
                 if not prefix.is_dir():
@@ -1854,8 +2034,6 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 raise BuildError(f"unsupported sandbox phase: {args.phase}")
             if args.phase in {"all", "overlay"}:
-                if cargo is None or rustc is None:
-                    raise BuildError("Rust build tools were not passed into the sealed process")
                 rtls_build, hashing_build = require_fetched_rust_inputs(run_dir)
                 install_adapters(
                     prefix,
@@ -1918,7 +2096,7 @@ def main(argv: list[str] | None = None) -> int:
         env = sandbox_environment(
             run_dir,
             locked,
-            cargo.parent if cargo is not None else None,
+            cargo.parent,
             kache.parent if kache is not None else None,
         )
         command = [
@@ -1936,13 +2114,12 @@ def main(argv: list[str] | None = None) -> int:
             command.append("--pgo")
         if args.phase == "overlay":
             command.extend(("--prefix", str(prefix)))
-        if args.phase in {"all", "overlay"}:
-            command.extend((
-                "--cargo-bin", str(cargo),
-                "--rustc-bin", str(rustc),
-            ))
-            if kache is not None:
-                command.extend(("--kache-bin", str(kache)))
+        command.extend((
+            "--cargo-bin", str(cargo),
+            "--rustc-bin", str(rustc),
+        ))
+        if kache is not None:
+            command.extend(("--kache-bin", str(kache)))
         log = run_dir / f"driver-{args.phase}.log"
         result = sealed.run(command, cwd=REPO, env=env, log=log)
         output = log.read_text() if log.exists() else ""

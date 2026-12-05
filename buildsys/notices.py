@@ -6,7 +6,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from .deporder import dependency_order
+from .deporder import product_dependency_order
 from .inputs import Cache, Input, InputError, locked_inputs, safe_extract
 from .targets import Target
 
@@ -27,7 +27,7 @@ NATIVE_NOTICES: dict[str, tuple[str, ...]] = {
     "bzip2": ("LICENSE",),
     "xz": ("COPYING", "COPYING.0BSD"),
     "zstd": ("LICENSE",),
-    "expat": ("COPYING",),
+    "expat-parity": ("LICENSE", "NOTICE", "crates/expat-oracle/vendor/expat/COPYING"),
     "mpdecimal": ("COPYRIGHT.txt",),
     "libffi": ("LICENSE",),
     "ncurses": ("COPYING",),
@@ -59,7 +59,7 @@ class NoticeError(Exception):
 
 def bundled_native_names(target: Target) -> tuple[str, ...]:
     return tuple(
-        name for name in dependency_order(target) if name not in NOT_SHIPPED_INPUTS
+        name for name in product_dependency_order(target) if name not in NOT_SHIPPED_INPUTS
     )
 
 
@@ -251,7 +251,10 @@ def _sources_record(
             "The `graviola` and `rustls-graviola` packages come from the pinned "
             "Laputa Graviola fork revision recorded in the RTLS lockfile; "
             "`rust/THIRD_PARTY_LICENSES.md` lists every active package with its "
-            "source identity and notices."
+            "source identity and notices. XML parsing uses the `expat-parity` "
+            "archive in the table above, a Rust port of libexpat whose C API "
+            "library has no registry dependencies; its `NOTICE` and libexpat "
+            "`COPYING` are in `native/`."
         ),
         "",
     ))

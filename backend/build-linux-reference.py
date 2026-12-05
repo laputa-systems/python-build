@@ -18,7 +18,7 @@ sys.path.insert(0, str(REPO))
 
 from buildsys.bootstrap import BootstrapError, toolchain_for
 from buildsys.ca_bundle import CABundleError, install_fallback_ca_bundle
-from buildsys.cpython import configuration
+from buildsys.cpython import configuration, owned_expat_environment
 from buildsys.inputs import Cache, InputError, locked_inputs, safe_extract
 from buildsys.patches import PatchError, apply_patch_set
 from buildsys.product import PRODUCT
@@ -434,6 +434,7 @@ def build_cpython_reference(
     staged.mkdir()
 
     args, environment = configuration(dependency_prefix, target)
+    environment.update(owned_expat_environment(dependency_prefix, target))
     args = [
         argument
         for argument in args

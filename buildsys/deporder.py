@@ -59,13 +59,22 @@ MACOS_DEPENDENCY_ORDER: tuple[str, ...] = (
 
 ORDERS = {"linux-musl": LINUX_DEPENDENCY_ORDER, MACOS: MACOS_DEPENDENCY_ORDER}
 
+# The shipped OpenSSL-free product replaces C Expat with the fleet's owned
+# Rust Expat producer; the OpenSSL reference build keeps C Expat.
+PRODUCT_SUBSTITUTIONS = {"expat": "expat-parity"}
+
 # Retained for callers that need the Linux dependency list; prefer dependency_order().
 DEPENDENCY_ORDER = LINUX_DEPENDENCY_ORDER
 
 
 def dependency_order(target: Target) -> tuple[str, ...]:
-    """The dependency build order for one target's family."""
+    """The reference build's dependency order for one target's family."""
     try:
         return ORDERS[target.family]
     except KeyError:
         raise KeyError(f"no dependency order for family {target.family!r}") from None
+
+
+def product_dependency_order(target: Target) -> tuple[str, ...]:
+    """The shipped product's dependency order for one target's family."""
+    return tuple(PRODUCT_SUBSTITUTIONS.get(name, name) for name in dependency_order(target))

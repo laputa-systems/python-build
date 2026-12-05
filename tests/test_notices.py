@@ -135,13 +135,13 @@ class InstallNoticesTests(unittest.TestCase):
         fixture = NoticeFixture(self.root, names)
         lock = json.loads(fixture.lock_path.read_text())
         cache = Cache(fixture.cache_root)
-        broken = make_archive("expat", {"README": b"no license here\n"})
-        entry = next(item for item in lock["inputs"] if item["name"] == "expat")
+        broken = make_archive("expat-parity", {"README": b"no license here\n"})
+        entry = next(item for item in lock["inputs"] if item["name"] == "expat-parity")
         entry["sha256"] = hashlib.sha256(broken).hexdigest()
         fixture.lock_path.write_text(json.dumps(lock))
         archive = self.root / "broken.tar.gz"
         archive.write_bytes(broken)
-        cache.store(archive, next(e for e in locked_inputs(fixture.lock_path) if e.name == "expat"))
+        cache.store(archive, next(e for e in locked_inputs(fixture.lock_path) if e.name == "expat-parity"))
         with self.assertRaises(NoticeError):
             fixture.install(self.root / "install", MACOS)
 
