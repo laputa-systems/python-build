@@ -50,13 +50,13 @@
     },
     {
       "name": "expat-parity",
-      "version": "0.0.1-d73244d4",
-      "url": "https://github.com/laputa-systems/expat-parity/archive/d73244d40dc88ca6cfaa76e67c8c45d3837504d3.tar.gz",
-      "sha256": "7c8027730a02296368a8343b63e3363a4413d0cb75f7382d6550474d5c4c9553",
-      "size": 4726695,
+      "version": "0.0.1-a34c6fb7",
+      "url": "https://github.com/laputa-systems/expat-parity/archive/a34c6fb7b836cd098e325e8139358d55e0067c0a.tar.gz",
+      "sha256": "a2e0d029208ed29a1b4f3e1d63ffe91df6e4e9a0daa405b9d0528f89396b96d6",
+      "size": 4729674,
       "role": "source",
       "license": "MIT",
-      "purpose": "pyexpat in the shipped product: the fleet's owned Rust Expat producer (laputa-systems/expat-parity commit d73244d40dc88ca6cfaa76e67c8c45d3837504d3), a libexpat 2.10.0-compatible C API built as a static library with the pinned Rust toolchain"
+      "purpose": "pyexpat in the shipped product: the fleet's owned Rust Expat producer (laputa-systems/expat-parity commit a34c6fb7b836cd098e325e8139358d55e0067c0a), a libexpat 2.10.0-compatible C API built as a static library with the pinned Rust toolchain"
     },
     {
       "name": "zlib",
