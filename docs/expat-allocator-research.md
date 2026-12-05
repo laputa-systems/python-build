@@ -1,6 +1,18 @@
 # Rust Expat allocator research
 
-This is qualification evidence, not a production dependency or a donor selection.
+## Donor decision
+
+`chemicalpeace/expat-parity` is the selected Rust Expat donor (owner decision,
+2026-12-05). `Gordion-Solutions/expat-rs` failed symbol parity: the CPython
+extension built against it cannot import because `XML_SetHashSalt16Bytes` is
+absent, and it exports no `XML_ResumeParser`. The `expat-parity` archive
+provides all 57 `XML_` symbols the extension uses and imports without a shim.
+The evidence for both candidates follows. It is qualification evidence; neither
+donor is a production dependency of this repository yet, and the allocator
+ownership and platform gaps listed below remain open.
+
+## Candidate: expat-rs
+
 The candidate is `Gordion-Solutions/expat-rs` commit
 `0a5b1c383756e788ff729de9e9c87b03da32ba23` (the `target3-python`
 branch). Apply `tests/fixtures/expat-rs-target3-python-input-buffer.patch`
@@ -65,9 +77,9 @@ These are sampled observations, not a complete Python compatibility suite or
 CMake qualification. The original candidate remains unable to load the actual
 extension. Other allocator ownership and platform gaps above remain open.
 
-## Alternate donor comparison
+## Selected donor: expat-parity
 
-The other candidate is `chemicalpeace/expat-parity` commit
+The selected donor is `chemicalpeace/expat-parity` commit
 `ba46312c72485ad706c6fb65f08f3965165acd58`. Its C API copies all 16 bytes
 from `XML_SetHashSalt16Bytes` into the parser's SipHash key. The parser's
 hash tables use that key. The function rejects null inputs and a busy parser.
@@ -116,5 +128,5 @@ The existing `tests/expat_memory_suite.py` canary now checks zero-length and
 maximum-size requests, initial allocation, growth, a refused external-buffer
 reallocation with the previous allocation still live, external entity parser
 allocation, parse, reset, and parser cleanup against CPython's actual `PyMem`
-allocator wrappers. On Lisa's Linux x86-64 musl runtime, the exact donor pin
+allocator wrappers. On a Linux x86-64 musl runtime, the exact donor pin
 builds with the patch and the canary passes.
