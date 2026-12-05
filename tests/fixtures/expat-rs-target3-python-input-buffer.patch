@@ -1,0 +1,243 @@
+From d971ada803e95092095b04f7f8cd7b5f15d7ae74 Mon Sep 17 00:00:00 2001
+From: Joshua Li <joshuarli98@gmail.com>
+Date: Thu, 3 Dec 2026 10:50:59 -0800
+Subject: [PATCH] Allocate input buffers with the supplied memory suite
+
+---
+ expat-capi/src/lib.rs                     | 79 +++++++++++++++++++----
+ expat-capi/tests/abi.rs                   |  5 ++
+ expat-capi/tests/c/memory_buffer.c        | 69 ++++++++++++++++++++
+ expat-capi/tests/c/memory_buffer.expected |  1 +
+ 4 files changed, 142 insertions(+), 12 deletions(-)
+ create mode 100644 expat-capi/tests/c/memory_buffer.c
+ create mode 100644 expat-capi/tests/c/memory_buffer.expected
+
+diff --git a/expat-capi/src/lib.rs b/expat-capi/src/lib.rs
+index af7b38c..54e8423 100644
+--- a/expat-capi/src/lib.rs
++++ b/expat-capi/src/lib.rs
+@@ -138,9 +138,55 @@ pub struct XML_Feature {
+ 
+ extern "C" {
+     fn malloc(size: usize) -> *mut c_void;
++    fn realloc(p: *mut c_void, size: usize) -> *mut c_void;
+     fn free(p: *mut c_void);
+ }
+ 
++struct InputBuffer {
++    ptr: *mut c_void,
++    capacity: usize,
++    len: usize,
++    suite: XML_Memory_Handling_Suite,
++}
++
++impl InputBuffer {
++    fn new(suite: XML_Memory_Handling_Suite) -> Self {
++        Self { ptr: ptr::null_mut(), capacity: 0, len: 0, suite }
++    }
++
++    fn allocate(&mut self, len: usize) -> *mut c_void {
++        let needed = len.max(1);
++        if needed > self.capacity {
++            let next = if self.ptr.is_null() {
++                // SAFETY: the suite's malloc accepts any size.
++                self.suite.malloc_fcn.map_or(ptr::null_mut(), |f| unsafe { f(needed) })
++            } else {
++                // SAFETY: ptr is a live allocation from this suite; on failure
++                // realloc leaves the allocation intact.
++                self.suite.realloc_fcn.map_or(ptr::null_mut(), |f| unsafe { f(self.ptr, needed) })
++            };
++            if next.is_null() {
++                return ptr::null_mut();
++            }
++            self.ptr = next;
++            self.capacity = needed;
++        }
++        self.len = len;
++        self.ptr
++    }
++}
++
++impl Drop for InputBuffer {
++    fn drop(&mut self) {
++        if !self.ptr.is_null() {
++            if let Some(f) = self.suite.free_fcn {
++                // SAFETY: the buffer is a live allocation from this suite.
++                unsafe { f(self.ptr) };
++            }
++        }
++    }
++}
++
+ // ─── the parser object ────────────────────────────────────────────────────
+ 
+ /// Handlers registered with `XML_Set*Handler`, each a copyable function
+@@ -348,7 +394,7 @@ pub struct Shim {
+     use_foreign_dtd: Cell<bool>,
+     memsuite: XML_Memory_Handling_Suite,
+     /// The `XML_GetBuffer` buffer.
+-    buffer: RefCell<Vec<u8>>,
++    buffer: RefCell<InputBuffer>,
+     /// The expat-rs parser, created at the first parse so that options set
+     /// before then apply; borrowed only while parsing.
+     core: RefCell<Option<StreamParser<'static>>>,
+@@ -366,6 +412,11 @@ unsafe fn shim<'a>(parser: XML_Parser) -> Option<&'a Shim> {
+ 
+ impl Shim {
+     fn new(encoding: Option<String>, memsuite: Option<XML_Memory_Handling_Suite>, ns_sep: Option<u8>) -> Self {
++        let memsuite = memsuite.unwrap_or(XML_Memory_Handling_Suite {
++            malloc_fcn: Some(malloc),
++            realloc_fcn: Some(realloc),
++            free_fcn: Some(free),
++        });
+         Shim {
+             user_data: Cell::new(ptr::null_mut()),
+             handlers: Handlers::default(),
+@@ -420,12 +471,8 @@ impl Shim {
+             amplification: Cell::new(AmplificationLimits::default()),
+             param_entity_parsing: Cell::new(0),
+             use_foreign_dtd: Cell::new(false),
+-            memsuite: memsuite.unwrap_or(XML_Memory_Handling_Suite {
+-                malloc_fcn: Some(malloc),
+-                realloc_fcn: None,
+-                free_fcn: Some(free),
+-            }),
+-            buffer: RefCell::new(Vec::new()),
++            memsuite,
++            buffer: RefCell::new(InputBuffer::new(memsuite)),
+             core: RefCell::new(None),
+         }
+     }
+@@ -2084,9 +2131,11 @@ pub unsafe extern "C" fn XML_GetBuffer(parser: XML_Parser, len: c_int) -> *mut c
+         return ptr::null_mut();
+     }
+     let Ok(mut buf) = p.buffer.try_borrow_mut() else { return ptr::null_mut() };
+-    buf.clear();
+-    buf.resize(len as usize, 0);
+-    buf.as_mut_ptr().cast()
++    let result = buf.allocate(len as usize);
++    if result.is_null() {
++        p.error.set(XML_ERROR_NO_MEMORY);
++    }
++    result
+ }
+ 
+ #[no_mangle]
+@@ -2094,11 +2143,17 @@ pub unsafe extern "C" fn XML_ParseBuffer(parser: XML_Parser, len: c_int, is_fina
+     // SAFETY: see `shim`.
+     let Some(p) = (unsafe { shim(parser) }) else { return XML_STATUS_ERROR };
+     let Ok(buf) = p.buffer.try_borrow() else { return XML_STATUS_ERROR };
+-    if len < 0 || len as usize > buf.len() {
++    if len < 0 || len as usize > buf.len {
+         p.error.set(XML_ERROR_INVALID_ARGUMENT);
+         return XML_STATUS_ERROR;
+     }
+-    let input = buf[..len as usize].to_vec();
++    let input = if len == 0 {
++        Vec::new()
++    } else {
++        // SAFETY: GetBuffer allocated at least buf.len bytes, and the caller
++        // initialized the first len bytes before invoking ParseBuffer.
++        unsafe { std::slice::from_raw_parts(buf.ptr.cast::<u8>(), len as usize) }.to_vec()
++    };
+     drop(buf);
+     p.parse(&input, is_final != 0)
+ }
+diff --git a/expat-capi/tests/abi.rs b/expat-capi/tests/abi.rs
+index 83fd5ab..9ca4c9a 100644
+--- a/expat-capi/tests/abi.rs
++++ b/expat-capi/tests/abi.rs
+@@ -132,3 +132,8 @@ fn entity_markup_to_default_matches_libexpat() {
+ fn namespace_separator_in_uri_matches_libexpat() {
+     check_probe("ns_separator");
+ }
++
++#[test]
++fn buffer_uses_memory_suite() {
++    check_probe("memory_buffer");
++}
+diff --git a/expat-capi/tests/c/memory_buffer.c b/expat-capi/tests/c/memory_buffer.c
+new file mode 100644
+index 0000000..dfef59e
+--- /dev/null
++++ b/expat-capi/tests/c/memory_buffer.c
+@@ -0,0 +1,69 @@
++#include <expat.h>
++#include <stdio.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++static void *blocks[128];
++static size_t sizes[128];
++static int fail_alloc;
++
++static void *tracked_malloc(size_t size) {
++    if (fail_alloc) return NULL;
++    void *p = malloc(size);
++    if (!p) return NULL;
++    for (size_t i = 0; i < 128; i++) {
++        if (!blocks[i]) { blocks[i] = p; sizes[i] = size; return p; }
++    }
++    abort();
++}
++static void tracked_free(void *p) {
++    if (!p) return;
++    for (size_t i = 0; i < 128; i++) {
++        if (blocks[i] == p) { blocks[i] = NULL; free(p); return; }
++    }
++    abort();
++}
++static void *tracked_realloc(void *p, size_t size) {
++    if (!p) return tracked_malloc(size);
++    if (fail_alloc) return NULL;
++    for (size_t i = 0; i < 128; i++) {
++        if (blocks[i] == p) {
++            void *next = realloc(p, size);
++            if (next) { blocks[i] = next; sizes[i] = size; }
++            return next;
++        }
++    }
++    abort();
++}
++static int owned(void *p, size_t size) {
++    for (size_t i = 0; i < 128; i++) {
++        uintptr_t address = (uintptr_t)p;
++        uintptr_t start = (uintptr_t)blocks[i];
++        if (blocks[i] && address >= start && address - start <= sizes[i] &&
++            size <= sizes[i] - (address - start)) return 1;
++    }
++    return 0;
++}
++int main(void) {
++    XML_Memory_Handling_Suite suite = {tracked_malloc, tracked_realloc, tracked_free};
++    XML_Parser parser = XML_ParserCreate_MM(NULL, &suite, NULL);
++    if (!parser) return 1;
++    char *p = XML_GetBuffer(parser, 8);
++    if (!p || !owned(p, 8)) return 2;
++    p = XML_GetBuffer(parser, 4096);
++    if (!p || !owned(p, 4096)) return 9;
++    memcpy(p, "<root/>", 7);
++    if (XML_ParseBuffer(parser, 7, XML_TRUE) != XML_STATUS_OK) return 3;
++    if (!XML_ParserReset(parser, NULL)) return 4;
++    p = XML_GetBuffer(parser, 16);
++    if (!p || !owned(p, 16)) return 5;
++    fail_alloc = 1;
++    if (XML_GetBuffer(parser, 1048576)) return 6;
++    if (XML_GetErrorCode(parser) != XML_ERROR_NO_MEMORY) return 7;
++    fail_alloc = 0;
++    XML_ParserFree(parser);
++    for (size_t i = 0; i < 128; i++) if (blocks[i]) return 8;
++    puts("buffer allocator ok");
++    return 0;
++}
+diff --git a/expat-capi/tests/c/memory_buffer.expected b/expat-capi/tests/c/memory_buffer.expected
+new file mode 100644
+index 0000000..ad007c1
+--- /dev/null
++++ b/expat-capi/tests/c/memory_buffer.expected
+@@ -0,0 +1 @@
++buffer allocator ok
+-- 
+2.54.0 (Apple Git-157)
+
