@@ -7,6 +7,7 @@ from unittest.mock import patch
 from buildsys.cpython import (
     CPYTHON_PGO_HASH_SEED,
     configuration,
+    owned_expat_environment,
     pgo_profile_task,
     resolve_build_jobs,
     resolve_pgo_jobs,
@@ -15,6 +16,17 @@ from buildsys.targets import TARGETS
 
 
 class CPythonTests(unittest.TestCase):
+    def test_owned_expat_is_linked_by_archive_path(self):
+        linux = owned_expat_environment(Path('/private'), TARGETS['x86_64-unknown-linux-musl'])
+        self.assertEqual(
+            linux['LIBEXPAT_LDFLAGS'],
+            '/private/lib/libexpat.a /private/lib/expat-parity/libunwind.a',
+        )
+        self.assertEqual(linux['LIBEXPAT_CFLAGS'], '-I/private/include')
+        macos = owned_expat_environment(Path('/private'), TARGETS['aarch64-apple-darwin'])
+        self.assertEqual(macos['LIBEXPAT_LDFLAGS'], '/private/lib/libexpat.a')
+        self.assertNotIn('-lexpat', macos['LIBEXPAT_LDFLAGS'])
+
     def test_release_policy_and_private_dependencies(self):
         args, env = configuration(Path('/private'), TARGETS['x86_64-unknown-linux-musl'])
         self.assertIn('--with-lto=thin', args)

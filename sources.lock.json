@@ -46,7 +46,17 @@
       "sha256": "10b195ee78160a908388180a8fe3603d4e9a12f4755fbf5f3816b23a9d750da0",
       "role": "source",
       "license": "MIT",
-      "purpose": "XML"
+      "purpose": "pyexpat in the OpenSSL reference build only; the shipped product links expat-parity instead"
+    },
+    {
+      "name": "expat-parity",
+      "version": "0.0.1-a34c6fb7",
+      "url": "https://github.com/laputa-systems/expat-parity/archive/a34c6fb7b836cd098e325e8139358d55e0067c0a.tar.gz",
+      "sha256": "a2e0d029208ed29a1b4f3e1d63ffe91df6e4e9a0daa405b9d0528f89396b96d6",
+      "size": 4729674,
+      "role": "source",
+      "license": "MIT",
+      "purpose": "pyexpat in the shipped product: the fleet's owned Rust Expat producer (laputa-systems/expat-parity commit a34c6fb7b836cd098e325e8139358d55e0067c0a), a libexpat 2.10.0-compatible C API built as a static library with the pinned Rust toolchain"
     },
     {
       "name": "zlib",

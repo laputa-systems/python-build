@@ -67,6 +67,41 @@ and scripts disabled. Both architectures therefore resolve on one host. The
 recorded closure is the change in the installed database, which is what the
 image builds assert. Run `mirror_inputs.py` before committing a new lock.
 
+## Owned Rust Expat
+
+The shipped product's `pyexpat` links the fleet's owned Rust Expat producer,
+not C Expat. Its source is the `expat-parity` entry in `sources.lock.json`:
+the GitHub archive of `laputa-systems/expat-parity` at the pinned commit,
+verified by SHA-256 and size and mirrored in `bootstrap-inputs` like every
+other pin. `buildsys.deporder.product_dependency_order` substitutes it for
+`expat`. The pin must include expat-parity D-071, which lets a parser have
+several external entity parsers created outside a handler; CPython's
+`test_pyexpat` creates two. The C `expat` pin remains an input of the
+OpenSSL reference build only, which still uses `dependency_order`.
+
+`backend/build-no-openssl.py --phase fetch` extracts the verified archive and
+fetches its locked crates into the run's `cargo-home`. The producer's
+lockfile resolves through the stuff crates mirror like the RTLS and hashing
+lockfiles. The base phase extracts the archive again and builds
+`cargo build --release --offline --locked -p expat-capi --target <triple>`
+with the pinned Rust toolchain and the product's Rust CPU floor. On Linux it
+rebuilds `std` with `llvm-libunwind`, as the Rust extensions do. The base
+phase then installs `libexpat.a`, `expat.h` and `expat_external.h` into
+the private prefix, with an `expat_config.h` that `pyexpat.c` includes. That
+header records the producer's libexpat configuration, which matches CPython's
+bundled one: `XML_NS`, `XML_DTD`, `XML_GE=1` and `XML_CONTEXT_BYTES=1024`.
+`buildsys.cpython.owned_expat_environment` passes the archive to configure by
+path (`LIBEXPAT_LDFLAGS`). On Linux it also passes the locked LLVM's
+static `libunwind.a`, installed beside it as
+`lib/expat-parity/libunwind.a`. Naming the archive means configure cannot
+fall back to a platform `libexpat`, such as the macOS SDK's.
+
+After installing CPython, the base phase rejects a prefix in which any image
+loads a shared Expat, contains C Expat's internal `Xml*` symbols, or defines
+`XML_ParserCreate` anywhere but `pyexpat`, or in which `pyexpat` lacks the
+producer's `expat_capi` symbols. It also requires `pyexpat.EXPAT_VERSION`
+to be `expat_2.10.0`, the libexpat release the producer implements.
+
 ## Build records
 
 The common build record binds source and patch identities, target and CPU

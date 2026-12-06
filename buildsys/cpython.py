@@ -93,6 +93,24 @@ def _base_env(prefix: Path) -> dict[str, str]:
     }
 
 
+OWNED_EXPAT_UNWINDER = Path("lib/expat-parity/libunwind.a")
+
+
+def owned_expat_environment(prefix: Path, target: Target) -> dict[str, str]:
+    """Select the owned Rust Expat archive for pyexpat by path.
+
+    On Linux the Rust standard library needs the locked LLVM's static unwinder.
+    """
+    prefix = Path(prefix)
+    libraries = [str(prefix / "lib" / "libexpat.a")]
+    if not target.is_macos:
+        libraries.append(str(prefix / OWNED_EXPAT_UNWINDER))
+    return {
+        "LIBEXPAT_CFLAGS": f"-I{prefix}/include",
+        "LIBEXPAT_LDFLAGS": " ".join(libraries),
+    }
+
+
 # Configure arguments that encode the product policy and are identical on
 # every platform.
 COMMON_POLICY_ARGS = (

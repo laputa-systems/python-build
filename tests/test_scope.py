@@ -8,6 +8,7 @@ from buildsys.deporder import (
     DEPENDENCY_ORDER,
     LINUX_DEPENDENCY_ORDER,
     MACOS_DEPENDENCY_ORDER,
+    product_dependency_order,
 )
 from buildsys.inputs import locked_inputs
 from buildsys.product import PRODUCT
@@ -22,6 +23,7 @@ from buildsys.scope import (
     verify_distribution_payload,
     verify_exclusions,
 )
+from buildsys.targets import TARGETS
 
 # Tcl/Tk and everything that exists solely to serve its GUI are outside the
 # product on every family.
@@ -67,6 +69,12 @@ class ScopeTests(unittest.TestCase):
         self.assertIn("libuuid", LINUX_DEPENDENCY_ORDER)
         self.assertIn("pkgconf", LINUX_DEPENDENCY_ORDER)
         self.assertIn("ncurses", LINUX_DEPENDENCY_ORDER)
+
+    def test_product_takes_owned_rust_expat_instead_of_c_expat(self):
+        for target in TARGETS.values():
+            order = product_dependency_order(target)
+            self.assertIn("expat-parity", order)
+            self.assertNotIn("expat", order)
 
     def test_no_order_contains_duplicates(self):
         for order in (LINUX_DEPENDENCY_ORDER, MACOS_DEPENDENCY_ORDER):

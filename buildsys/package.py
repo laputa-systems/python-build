@@ -23,7 +23,7 @@ from buildlib.release import create_archive as create_release_archive
 
 from .deporder import dependency_order
 from .inputs import canonical_json, locked_inputs, pin_identity
-from .notices import bundled_native_names
+from .notices import NOT_SHIPPED_INPUTS
 from .product import Product
 from .targets import Target
 
@@ -358,7 +358,10 @@ def _component_manifest(
 ) -> dict:
     entries = {entry.name: entry for entry in locked_inputs(lock_path)}
     bundled = []
-    for name in ("cpython", "certifi-ca", *bundled_native_names(target)):
+    reference_names = tuple(
+        name for name in dependency_order(target) if name not in NOT_SHIPPED_INPUTS
+    )
+    for name in ("cpython", "certifi-ca", *reference_names):
         entry = entries.get(name)
         if entry is None:
             continue
