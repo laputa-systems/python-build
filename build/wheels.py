@@ -397,9 +397,9 @@ def linux_images(target: Target, run: Path) -> tuple[str, str]:
         module.acquire_experimental_inputs(experimental)
         (run / "logs").mkdir(parents=True, exist_ok=True)
         image = module.prepare_toolchain_image(run, bootstrap, experimental, digest)[0]
+        runtime = module.runtime_base_image(bootstrap)
     except module.DockerBuildError as error:
         raise WheelLaneError(str(error)) from error
-    runtime = f"alpine@{digest}"
     subprocess.run(["docker", "pull", "--platform", target.docker_platform, runtime], check=True,
                    stdout=subprocess.DEVNULL)
     return image, runtime

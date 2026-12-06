@@ -231,6 +231,19 @@ class AlpineImage:
 
 
 @dataclass(frozen=True)
+class RuntimeImage:
+    """The bare image that runs a packaged interpreter: musl only, no OpenSSL, no GCC runtime."""
+
+    reference: str
+    index_digest: str
+    release: str
+    digests: dict[str, str]
+
+    def pinned(self, docker_arch: str) -> str:
+        return f"{self.reference}@{self.digests[docker_arch]}"
+
+
+@dataclass(frozen=True)
 class APKPackage:
     name: str
     version: str
@@ -303,6 +316,7 @@ class LinuxBootstrap:
     base_packages: tuple[str, ...]
     apk_closure: dict[str, tuple[APKPackage, ...]]
     llvm: LinuxLLVM
+    runtime_image: RuntimeImage
 
 
 def _pinned_archive(item: dict, where: str, *, name: str, version: str, suffix: str) -> PinnedArchive:
@@ -368,6 +382,7 @@ def load_linux_bootstrap(path: Path) -> LinuxBootstrap:
             raise BootstrapError(f"images.{docker_arch}: release identity differs from lock")
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", image.digest):
             raise BootstrapError(f"images.{docker_arch}: image digest is invalid")
+    runtime_image = _runtime_image(_require(section, "runtime_image", "linux_toolchain"))
     direct_data = _require(section, "direct_packages", "linux_toolchain")
     direct = tuple(
         (
@@ -466,7 +481,29 @@ def load_linux_bootstrap(path: Path) -> LinuxBootstrap:
         base_packages=base_packages,
         apk_closure=closures,
         llvm=llvm,
+        runtime_image=runtime_image,
     )
+
+
+def _runtime_image(item: dict) -> RuntimeImage:
+    where = "linux_toolchain.runtime_image"
+    digests = _require(item, "digests", where)
+    image = RuntimeImage(
+        reference=_require(item, "reference", where),
+        index_digest=_require(item, "index_digest", where),
+        release=_require(item, "release", where),
+        digests=dict(digests) if isinstance(digests, dict) else {},
+    )
+    if not isinstance(image.reference, str) or not re.fullmatch(
+        r"[a-z0-9.-]+(?::[0-9]+)?(?:/[a-z0-9._-]+)+", image.reference
+    ):
+        raise BootstrapError(f"{where}.reference must be a registry repository without tag or digest")
+    if set(image.digests) != {"amd64", "arm64"}:
+        raise BootstrapError(f"{where}.digests must name exactly amd64 and arm64")
+    for value in (image.index_digest, *image.digests.values()):
+        if not isinstance(value, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", value):
+            raise BootstrapError(f"{where}: image digest is invalid")
+    return image
 
 
 def _run_output(command: list[str]) -> tuple[str, str | None]:

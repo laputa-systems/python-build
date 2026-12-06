@@ -33,7 +33,9 @@ Assembly validates the exact three-target set, product version, built
 revision, LLVM policy, qualification verdicts, and archive digests before
 producing the release assets. Smoke installs the assembled
 python-build-standalone-compatible archive bytes through a local uv mirror into
-fresh uv directories. The release job then rechecks the ref, refuses to run when
+fresh uv directories. Linux smoke runs in the fleet Alpine root locked as
+`linux_toolchain.runtime_image` and adds no packages, so an archive that needs
+OpenSSL or the GCC runtime fails there. The release job then rechecks the ref, refuses to run when
 the tag exists, creates `release-<commit>` at the triggering commit through the
 GitHub API, writes notes with the shared `Write release notes` step, and
 publishes with `gh release create ... --prerelease --verify-tag`.

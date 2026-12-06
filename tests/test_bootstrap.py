@@ -328,6 +328,17 @@ class LinuxBootstrapLockTests(unittest.TestCase):
                 dockerfile,
             )
 
+    def test_docker_runtime_stages_use_the_locked_runtime_image(self) -> None:
+        locked = load_linux_bootstrap(LOCK)
+        dockerfile = (ROOT / "Dockerfile").read_text()
+        for docker_arch, image in locked.images.items():
+            self.assertIn(
+                f"FROM --platform={image.platform} {locked.runtime_image.pinned(docker_arch)} "
+                f"AS runtime-{docker_arch}",
+                dockerfile,
+            )
+        self.assertIn("FROM runtime-${TARGETARCH} AS runtime", dockerfile)
+
     def test_build_stage_receives_bootstrap_lock(self) -> None:
         dockerfile = (ROOT / "Dockerfile").read_text()
         self.assertIn(

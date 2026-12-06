@@ -74,9 +74,11 @@ USER builder
 WORKDIR /work
 
 FROM ${RUNTIME_BASE_IMAGE} AS archive-runtime
+ARG RUNTIME_BASE_IMAGE
 ARG LOCKED_IMAGE_DIGEST
 ARG ARCHIVE_SHA256
 LABEL org.python-build.rtls.locked-image-digest=${LOCKED_IMAGE_DIGEST} \
+      org.python-build.rtls.runtime-base-image=${RUNTIME_BASE_IMAGE} \
       org.python-build.rtls.archive-sha256=${ARCHIVE_SHA256}
 
 COPY qualification/candidate.tar.gz /qualification/candidate.tar.gz
@@ -84,6 +86,7 @@ COPY qualification/candidate.tar.gz /qualification/candidate.tar.gz
 RUN --network=none set -eu \
     && printf '%s  %s\n' "$ARCHIVE_SHA256" /qualification/candidate.tar.gz | sha256sum -c - \
     && test -z "$(find / -xdev -name 'libgcc_s.so*' -print)" \
+    && test -z "$(find / -xdev \( -name 'libssl.so*' -o -name 'libcrypto.so*' \) -print)" \
     && mkdir -p /opt \
     && tar -xzf /qualification/candidate.tar.gz -C /opt \
     && test -x /opt/python/bin/python3.15

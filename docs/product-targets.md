@@ -17,7 +17,10 @@ crash at startup on older macOS such as 15. Archive qualification asserts every
 Mach-O's `minos` against 27.0 and records it as `minos_by_image` in
 `product validation.json`. Linux qualification
 uses the locked Alpine image and complete APK closure in `bootstrap.lock.json`;
-package acquisition is verified before the network-disabled build.
+package acquisition is verified before the network-disabled build. The packaged
+interpreter is then checked in `linux_toolchain.runtime_image`, the fleet Alpine
+root, which carries musl and neither OpenSSL nor a GCC runtime, so an archive that
+needs `libssl`, `libcrypto` or `libgcc_s` fails its runtime check.
 
 The product keeps the GIL, shared libpython, the bundled mimalloc allocator
 (compiled in statically via explicit `--with-mimalloc`), private native

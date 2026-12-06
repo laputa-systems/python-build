@@ -145,11 +145,11 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertNotIn(forbidden, self.workflow)
 
     def test_linux_smoke_images_match_locked_architecture_digests(self):
-        lock = json.loads((ROOT / "bootstrap.lock.json").read_text())
+        runtime = json.loads((ROOT / "bootstrap.lock.json").read_text())["linux_toolchain"]["runtime_image"]
         for arch in ("amd64", "arm64"):
-            digest = lock["linux_toolchain"]["images"][arch]["digest"]
+            image = f"{runtime['reference']}@{runtime['digests'][arch]}"
             with self.subTest(arch=arch):
-                self.assertIn(f"runtime_image: alpine@{digest}", self.workflow)
+                self.assertIn(f"runtime_image: {image}", self.workflow)
 
     def test_uv_smokes_verify_exact_assets_and_fresh_install_paths(self) -> None:
         self.assertIn("UV_VERSION: \"0.13.4\"", self.workflow)
@@ -239,11 +239,11 @@ class ReferenceWorkflowContractTests(unittest.TestCase):
         self.assertIn("ref: ${{ github.sha }}", self.workflow)
 
     def test_linux_runtime_images_match_locked_architecture_digests(self):
-        lock = json.loads((ROOT / "bootstrap.lock.json").read_text())
+        runtime = json.loads((ROOT / "bootstrap.lock.json").read_text())["linux_toolchain"]["runtime_image"]
         for arch in ("amd64", "arm64"):
-            digest = lock["linux_toolchain"]["images"][arch]["digest"]
+            image = f"{runtime['reference']}@{runtime['digests'][arch]}"
             with self.subTest(arch=arch):
-                self.assertIn(f"runtime_image: alpine@{digest}", self.workflow)
+                self.assertIn(f"runtime_image: {image}", self.workflow)
 
 
 class OrdinaryCiTests(unittest.TestCase):

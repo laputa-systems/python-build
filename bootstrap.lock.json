@@ -95,6 +95,15 @@
         "revision": "1c744e2d49059e51b063a11a6e3e18c9ccf04ab8"
       }
     },
+    "runtime_image": {
+      "reference": "oci.17166969.xyz/fleet/alpine",
+      "index_digest": "sha256:2d75a80170d9754876d0afe00242df944d95f78d69098c39b1651fcb5aa789c4",
+      "release": "3.24.2",
+      "digests": {
+        "amd64": "sha256:86feb33181ae5039b3c7ac006002538dec1903de00931dddf1340f470c542bf2",
+        "arm64": "sha256:753349961c3a5f8d25f5fb6711bb257ba3d945242d08a1542c46c70c27c958c7"
+      }
+    },
     "direct_packages": [
       {
         "name": "musl-dev",

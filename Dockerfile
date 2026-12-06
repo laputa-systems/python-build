@@ -1,5 +1,9 @@
 FROM --platform=linux/amd64 alpine@sha256:d56c381f961d307a21b3ca004cf1e3910f106644aefb1f43e654c8a56c4fd395 AS alpine-amd64
 FROM --platform=linux/arm64 alpine@sha256:260479a1cfaf304c4c20da7f8405d3ce313513dcd534bb743257bdd2fe0f3e2d AS alpine-arm64
+# The runtime check runs on the fleet Alpine root, which ships no OpenSSL, so a
+# packaged interpreter that needs libssl or libcrypto fails there.
+FROM --platform=linux/amd64 oci.17166969.xyz/fleet/alpine@sha256:86feb33181ae5039b3c7ac006002538dec1903de00931dddf1340f470c542bf2 AS runtime-amd64
+FROM --platform=linux/arm64 oci.17166969.xyz/fleet/alpine@sha256:753349961c3a5f8d25f5fb6711bb257ba3d945242d08a1542c46c70c27c958c7 AS runtime-arm64
 
 ARG TARGETARCH
 FROM alpine-${TARGETARCH} AS toolchain
@@ -126,11 +130,12 @@ RUN --network=none python3 build/package.py \
  && cp "$1" /work/qualification/ \
  && cp "$(dirname "$1")/artifact.json" /work/qualification/artifact.json
 
-FROM alpine-${TARGETARCH} AS runtime
+FROM runtime-${TARGETARCH} AS runtime
 ARG TARGETARCH
 COPY --from=packaged /work/qualification/ /qualification/
 RUN set -eu \
  && test -z "$(find / -xdev -name 'libgcc_s.so*' -print)" \
+ && test -z "$(find / -xdev \( -name 'libssl.so*' -o -name 'libcrypto.so*' \) -print)" \
  && set -- /qualification/*.tar.gz \
  && [ -f "$1" ] \
  && [ "$#" -eq 1 ] \
