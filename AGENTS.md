@@ -10,16 +10,22 @@ The 3.15.1 product is stable and is not modified for lane work.
 `rust-cpython/` is a separate CPython 3.16 Rust research lane whose frontier
 is the Rust JIT and a Rust source compiler ported from Serc: one campaign in the
 [roadmap](docs/roadmap.md#campaign-rust-cpython-jit) owns their goal, end
-state, gates, and execution status. Start campaign work from the roadmap's Status
-and the relevant acceptance section. The owner's 2026-11-19 direction
-(OD21) is continuous Linux x86-64 hillclimbing: a checkpoint, exhausted search
-round, or deferred timing gate does not finish the campaign. Continue the next
-unblocked experiment; preserve per-hypothesis limits and every acceptance bar.
-Ubuntu 24.04 cloud/container development is authorized. Performance claims
-require a qualified Linux measurement host; the current cloud host is not
-qualified. Keep unqualified candidates separate from the measured incumbent.
-Neither the lane's source pin nor its results affect production targets;
-Linux arm64 is not implemented there.
+state, gates, and execution status. **The owner paused this entire research
+campaign indefinitely on 2026-12-09 (OD26), prioritizing eventual replacement
+of Python workloads with XSH.** This includes the JIT and Serc tracks, source
+experiments, profiling, qualification and continuous-worker activity. Only a
+new explicit owner instruction to resume this research campaign can reopen
+it; a generic roadmap resume, free host or timing-gate clearance cannot.
+OD26 supersedes the earlier continuous mandate and environment-based retry
+instructions. Preserve code, candidates, failed attempts and evidence; do not
+mark unqualified work accepted. The retained procedures describe a possible
+future resumption, not current work.
+
+Normal production distribution, build, packaging, compatibility, security and
+release maintenance remain separate work under their existing scope and gates.
+Neither the research pause nor the XSH direction changes production targets
+or removes the supported Python product. Linux arm64 is not implemented in
+the research lane.
 
 ## Commands
 

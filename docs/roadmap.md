@@ -1,22 +1,31 @@
 # Roadmap
 
-This is the single plan for this repository: all current and future work, and the handoff for resuming it. Campaigns are sections below, and their items interleave in **Sequence**. "Resume the roadmap" means continue from **Status**.
+This is the single plan for this repository: all current and future work, and the handoff for resuming it. Campaigns are sections below, and their items interleave in **Sequence**. "Resume the roadmap" means consult **Status**; it does not override an explicit owner pause.
 
 ## Status
 
-- State: active; Rust CPython JIT. The musl qualification-path repair is complete; timing is blocked by a non-quiet host.
+- **Paused indefinitely by the owner (2026-12-09, OD26).** The Rust CPython JIT research campaign, including its Serc source-compiler track, has no active execution queue. The owner is prioritizing eventual replacement of Python workloads with XSH.
+- **Reopening requires a new explicit owner instruction to resume this research campaign.** There is no automatic reopening date. A generic roadmap resume, an available host, a cleared timing gate or an old continuous-worker mandate cannot reopen it. Source experiments, profiling, qualification and continuation demonstrations are paused together.
+- Preserve existing code, prepared candidates, branches, evidence, failed attempts and acceptance limits. This pause does not complete the campaign or qualify any pending result.
+- Normal production distribution, build, packaging, compatibility, security and release maintenance remain separate work under their existing scope and gates. The supported Python product is not retired by this decision.
+- Next research action: none while the owner pause remains in force. [OD26](#od26-2026-12-09-owner-pause-rust-cpython-research-indefinitely) supersedes earlier directions to keep the research campaign running.
+
+### Preserved research checkpoint
+
+This is a resumption record, not an executable queue during the pause.
+
 - Last accepted repair revisions: `149afa2f` (pair contract and pinned-environment check) and `8335863a` (documentation); qualified Linux gains 0. The lane subset passed 314 tests (25 skipped); the five C-core contract test files need a built stage and were not run.
-- `campaign/musl-qualification-path` is historical; work is on `main`. `_measure` requires a clean pinned-musl environment on both the direct Alpine and container-launch paths, and a pair matching target, source epoch, toolchain/runtime identity and allocator. Direct `perf.py bench` on this host failed the environment check (exit 1) before sampling; in-container `perf.py doctor` passed; `p0-bench --runs 1` returned `DEFERRED` (exit 4).
-- This Alpine host fails CPU idle, iowait and load from resident services; do not repeat timing on it unchanged. Timing reopens on an eligible quiet x86-64 host that passes both pre/post readiness checks.
-- J-ES-2 (`0c3b192`) and J-BITCAST-1: prepared, timing parked until an eligible quiet host passes pre/post checks; J slots full.
-- C-REL-3 (`98ede3a`): landed structurally, timing unqualified; retry with matched musl builds on a qualified host.
-- J-ARRAY-1: parked until a J slot clears; frame-representation project remains paused.
-- `integ/od22-reconcile` (`44de748a`) is historical and an ancestor of main; resume from the latest steering on main.
-- Next: write the one preregistered C-LOC-1 correction plan (matched musl builds, corrected pyc/source/repeated-source probe, predictions and decision rule) before any build; then qualify the prepared candidates on a quiet host.
+- `campaign/musl-qualification-path` is historical; the recorded work is on `main`. `_measure` requires a clean pinned-musl environment on both the direct Alpine and container-launch paths, and a pair matching target, source epoch, toolchain/runtime identity and allocator. Direct `perf.py bench` on the recorded host failed the environment check (exit 1) before sampling; in-container `perf.py doctor` passed; `p0-bench --runs 1` returned `DEFERRED` (exit 4).
+- At the checkpoint, the Alpine host failed CPU idle, iowait and load from resident services. After an explicit owner resumption, timing would still need an eligible quiet x86-64 host and both pre/post readiness checks; the unchanged host is not a retry candidate.
+- J-ES-2 (`0c3b192`) and J-BITCAST-1: prepared and unqualified; J slots full. Preserve both without further work during the pause.
+- C-REL-3 (`98ede3a`): landed structurally, timing unqualified. Matched musl builds and a qualified host remain requirements after an explicit owner resumption.
+- J-ARRAY-1: parked until a J slot clears; the frame-representation project remains paused.
+- `integ/od22-reconcile` (`44de748a`) is historical and an ancestor of main. Any explicitly resumed worker must first consume the latest owner steering on `main`.
+- Saved next slice, only after explicit owner resumption: write the one preregistered C-LOC-1 correction plan (matched musl builds, corrected pyc/source/repeated-source probe, predictions and decision rule) before any build; then qualify the prepared candidates on a qualified host.
 
 ## Sequence
 
-All items below belong to **Rust CPython JIT**. Timing commands require the qualified host and the existing pre/post readiness checks; placeholders are replaced with the verified stage names.
+**Dormant under OD26.** All items below belong to **Rust CPython JIT** and are preserved for a possible explicit owner resumption. None authorizes research execution while the pause remains in force, including CONTINUE-1. After resumption, timing commands still require the qualified host and the existing pre/post readiness checks; placeholders are replaced with the verified stage names.
 
 1. **H-MUSL-1 — done.** `perf.py` verifies the pinned musl environment before every measurement and rejects pairs with missing or incompatible target, source epoch, toolchain/runtime or allocator identities; `perf-gate-ready` is host-readiness-only, `p0-bench` defers on a failed precheck, and `musl-run` reaps children. Focused tests and the full command path were exercised on 2026-11-24; timing remains blocked by host contention.
 2. **J-BITCAST-1 — complete evidence.** Owned files: JIT stencil sources and lane tests under `rust-cpython/`, `docs/campaign-evidence/2026-11-23-j-bitcast/`. Prerequisites: prepared candidate and exact stencil flags. Acceptance: `python3 rust-cpython/perf.py climb-step --candidate C --correctness`, and a narrow bit-pattern and no-out-of-line-`memcpy` regression under those flags, with reproducible disassembly and relocation evidence.
@@ -27,7 +36,31 @@ All items below belong to **Rust CPython JIT**. Timing commands require the qual
 
 ## Campaign: Rust CPython JIT
 
+### OD26 (2026-12-09, owner): pause Rust CPython research indefinitely
+
+The owner places this entire research campaign on hold until further notice,
+prioritizing eventual replacement of Python workloads with XSH. The pause
+covers both Track J (JIT) and Track C (Serc), including new hypotheses,
+implementation, profiling, benchmarking, qualification and worker continuation.
+Only a new explicit owner instruction to resume this research campaign reopens
+it. Generic roadmap-resume requests and improved host availability do not.
+
+OD26 supersedes the execution and continuation mandates in OD21 through OD25
+and all older instructions to proceed while timing is deferred. Preserve the
+implementation, candidate queue, original receipts, failed hypotheses and
+attempt budgets. Pending acceptance remains pending; no milestone is completed
+by the pause. Retained procedures and commands below are dormant reference
+material until the owner explicitly resumes the research campaign.
+
+Production Python distribution, build, packaging, compatibility, security and
+release maintenance continue to use their own scope and gates. This decision
+neither retires the supported interpreter nor authorizes research work through
+the production-maintenance queue.
+
 ### What continuous means
+
+The procedure below is retained for a future explicitly resumed campaign.
+It grants no authority to run while OD26 remains in force.
 
 Work through **hypothesis → smallest useful experiment → evidence → decision
 → checkpoint → next hypothesis**, without asking the owner to say “continue.”
@@ -3652,13 +3685,12 @@ owner explicitly requests an epoch change:
 
 ### Owner decisions
 
-Historical decisions below explain their original receipts. OD21 and the
-roadmap govern current execution; earlier decisions apply where
-they are not superseded. OD20 establishes Linux qualification and OD21
-permits the selected cloud/container worker when the same evidence requirements
-are met, as well as continuous development. Feature semantics, numeric
-targets, LLVM pins, the production boundary and OD17's reviewer restriction
-remain unchanged.
+Historical decisions below explain their original receipts. **OD26 governs
+current execution: the research campaign is paused indefinitely.** Earlier
+host, continuation and experiment instructions are dormant and cannot reopen
+it. Preserve feature semantics, numeric targets, LLVM pins, the production
+boundary, review requirements and failed-attempt budgets for any future
+explicit owner resumption.
 
 - **OD1 (2026-11-01):** keep the pinned LLVM; see **Boundary**.
 - **OD4:** memory gates stay as written; JIT against no-JIT keeps its peak RSS
@@ -3767,6 +3799,11 @@ remain unchanged.
   toolchain/runtime, allocator) before measurement. Glibc-only TLS candidates
   leave the musl slots; the C-LOC-1 correction proceeds while timing is
   blocked. See [OD25](#od25-2026-11-24-owner-execute-od24-comparison-contract-before-measurement).
+- **OD26 (2026-12-09):** pause the complete Rust CPython research campaign
+  indefinitely while the owner prioritizes eventual Python-workload replacement
+  with XSH. Only a new explicit owner instruction to resume this campaign can
+  reopen either research track. Preserve code and evidence; normal production
+  maintenance remains separate. See [OD26](#od26-2026-12-09-owner-pause-rust-cpython-research-indefinitely).
 - **Parked:** a method-based frontend (withdrawn PEP 836 prototype, observed
   head `04a79098`) opens only by owner decision.
 
@@ -4205,6 +4242,9 @@ backlog:
 
 
 ## Later
+
+Research items below remain paused under OD26. Production maintenance items
+retain their existing scope and gates; this list is not a research resume queue.
 
 - P1: Produce Linux x86-64 archive notices and `SOURCES.md`, including Berkeley DB 6.0.19.
 - P1: Qualify both native Linux production targets at the release revision and collect the required release evidence.

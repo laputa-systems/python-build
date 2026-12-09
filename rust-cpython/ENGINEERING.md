@@ -2,14 +2,21 @@
 
 The lane is an isolated CPython 3.16 research interpreter with a Rust overlay,
 pinned by [`sources.lock.json`](sources.lock.json). It is not the shipping
-3.15.1 product. The [campaign](../docs/roadmap.md) owns the
-current epoch, execution status, and Linux x86-64 qualification. The
-[roadmap](../docs/roadmap.md) implements OD21
-(2026-11-19): the owner-selected bare-metal, cloud VM or pinned Ubuntu
-container worker qualifies only through the unchanged H0/A/A/P0 evidence
-requirements. The current cloud worker remains unqualified. macOS arm64 receipts are historical and do not qualify the
-current epoch; Linux arm64 is not implemented. Build and benchmark commands are in [README.md](README.md); route suites are in [ROUTES.md](ROUTES.md);
-remaining work is in [../docs/roadmap.md](../docs/roadmap.md).
+3.15.1 product. **The entire research campaign is paused indefinitely by owner
+direction (2026-12-09, OD26)** while the owner prioritizes eventual replacement
+of Python workloads with XSH. Only a new explicit owner instruction to resume
+this research campaign can reopen it; host readiness and generic roadmap
+resumption do not. The [roadmap's OD26](../docs/roadmap.md#od26-2026-12-09-owner-pause-rust-cpython-research-indefinitely)
+supersedes the earlier continuous-execution mandate.
+
+This contract and its receipts are retained for a possible future resumption;
+they do not authorize implementation or qualification during the pause.
+Acceptance requirements remain unchanged. Historical macOS arm64 receipts do
+not qualify the Linux x86-64 campaign; Linux arm64 is not implemented here.
+Build and benchmark commands are in [README.md](README.md); route suites are
+in [ROUTES.md](ROUTES.md); the preserved checkpoint is in
+[../docs/roadmap.md](../docs/roadmap.md). Normal production distribution
+maintenance remains separate under its existing scope and gates.
 
 ## Rules
 

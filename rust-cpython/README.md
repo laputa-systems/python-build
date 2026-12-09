@@ -1,16 +1,18 @@
 # Rust-for-CPython research lane
 
-JIT work in this lane follows one campaign,
-[rust-cpython JIT](../docs/roadmap.md). Start with the roadmap's
-Status and current source epoch; R0 has already opened epoch e891. OD21
-(2026-11-19) keeps the Linux x86-64 campaign active across checkpoints and
-search rounds. The authorized Ubuntu 24.04 cloud runner supports builds,
-correctness work and isolated candidate development. Its timing path remains
-unqualified; qualified performance work needs full H0 and P0 on a controlled
-Linux host. A timing deferral parks that gate while independent experiments
-continue. Reuse verified Linux stages; only a genuinely fresh or changed host
-needs the applicable **Fresh Linux host bring-up** steps. macOS arm64
-receipts are historical and do not qualify the current epoch.
+**Paused indefinitely by owner direction (2026-12-09, OD26).** The
+[Rust CPython research campaign](../docs/roadmap.md#od26-2026-12-09-owner-pause-rust-cpython-research-indefinitely),
+including JIT and Serc work, is on hold while the owner prioritizes eventual
+replacement of Python workloads with XSH. Only a new explicit owner instruction
+to resume this research campaign can reopen it. A generic roadmap resume,
+an available host or a cleared timing gate does not override the pause.
+
+The commands, candidate checkpoints and engineering contracts below are
+preserved reference material, not an active work queue. OD26 supersedes the
+earlier OD21 continuous mandate, including source experiments while timing is
+deferred. Preserve existing code and evidence without starting new research
+or qualification. Normal production Python distribution maintenance remains
+separate under its existing scope and gates.
 
 This isolated lane builds upstream CPython **3.16.0a1+dev** with a Rust overlay.
 It is not the shipping 3.15.1 product. JIT experiments run only in this lane:
@@ -75,7 +77,9 @@ a static Rust carrier for built-in modules, a shared `_ssl_rs` extension, and
 ThinLTO release builds. Build, test, and benchmark commands run through
 `build.py` for coverage and `perf.py` for optimized builds.
 
-## Active commands
+## Retained lane commands
+
+Run only after explicit owner resumption of this research campaign.
 
 ```sh
 python3 rust-cpython/build.py doctor
