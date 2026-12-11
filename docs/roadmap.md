@@ -4,6 +4,19 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+- **Static musl is a fleet requirement; CPython migration is open.** The current
+  Linux recipe uses shared libpython and loadable SQLite extensions; the
+  checked release contract includes ABI3/native imports, embedding, and `ctypes`.
+  The checksum-pinned usr Linux x86-64 build `6f7c0d46` needs a musl
+  interpreter and shared libpython. Its packaged native modules and SQLite
+  smoke passed through the existing staged loader; that is a compatibility
+  baseline, not static qualification. Inventory required built-in and
+  third-party behaviors separately. A static executable that drops the module
+  or embedding contract does not replace the existing product. Verify exact
+  musl provenance, loader-free runtime and functional closure on both Linux
+  architectures before promoting or changing consumer pins.
+  See [fleet policy](https://github.com/laputa-systems/stuff/blob/main/docs/policy-development.md#static-musl-for-owned-linux-builds).
+
 - **Paused indefinitely by the owner (2026-12-09, OD26).** The Rust CPython JIT research campaign, including its Serc source-compiler track, has no active execution queue. The owner is prioritizing eventual replacement of Python workloads with XSH.
 - **Reopening requires a new explicit owner instruction to resume this research campaign.** There is no automatic reopening date. A generic roadmap resume, an available host, a cleared timing gate or an old continuous-worker mandate cannot reopen it. Source experiments, profiling, qualification and continuation demonstrations are paused together.
 - Preserve existing code, prepared candidates, branches, evidence, failed attempts and acceptance limits. This pause does not complete the campaign or qualify any pending result.
