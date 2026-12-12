@@ -50,8 +50,10 @@ final-byte qualification and publication contract is in
 TLS and hashing run on the RTLS/rustls-graviola backend with a TLS 1.2/1.3-only
 policy. OpenSSL source, linkage, and symbols are absent from the payload. The
 default TLS context tries configured platform trust sources first, then the
-packaged Mozilla CA bundle. Set `PYTHON_BUILD_NO_DEFAULT_CA_BUNDLE=1` to
-disable that fallback. The bundle is pinned at package time and does not
+packaged Mozilla CA bundle. On macOS the platform trust store is the keychain,
+and `/etc/ssl/cert.pem` is a LibreSSL bundle that lags it, so macOS uses the
+packaged bundle unless `SSL_CERT_FILE` or `SSL_CERT_DIR` is set. Set
+`PYTHON_BUILD_NO_DEFAULT_CA_BUNDLE=1` to disable that fallback. The bundle is pinned at package time and does not
 update at runtime; there is no online revocation checking. The backend design
 and per-architecture evidence are in [backend/README.md](backend/README.md).
 

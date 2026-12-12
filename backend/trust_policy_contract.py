@@ -119,6 +119,24 @@ class TrustPolicyContract(unittest.TestCase):
         self.assertNotIn((str(self.bundle), None), loaded_paths)
         self.assertTrue(any(cafile or capath for cafile, capath in loaded_paths))
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS default trust sources")
+    def test_macos_default_trust_is_the_packaged_bundle(self) -> None:
+        with patch.dict(os.environ, {}, clear=False):
+            for name in (
+                "SSL_CERT_FILE",
+                "SSL_CERT_DIR",
+                "PYTHON_BUILD_NO_DEFAULT_CA_BUNDLE",
+            ):
+                os.environ.pop(name, None)
+            paths = self.ssl.get_default_verify_paths()
+            context = self.ssl.create_default_context()
+        self.assertIsNone(paths.cafile)
+        self.assertIsNone(paths.capath)
+        self.assertEqual(
+            sorted(context.get_ca_certs(binary_form=True)),
+            sorted(self.new_context_with_bundle().get_ca_certs(binary_form=True)),
+        )
+
     def test_default_path_tuple_matches_pinned_reference_environment(self) -> None:
         environment = {
             "SSL_CERT_FILE": os.fspath(ROOT_CERT),

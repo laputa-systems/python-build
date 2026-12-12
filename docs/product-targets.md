@@ -98,9 +98,13 @@ syntax, geopoly, rtree, dbstat, and loadable extensions. Applications must
 explicitly enable SQLite extension loading. `compression.zstd` uses a
 multithread-capable static zstd library.
 
-Default TLS trust tries the platform-configured sources first. The locked
-Mozilla bundle is installed from `certifi-ca` at package time and is used only
-when no explicit override or available default source exists. Set
+Default TLS trust tries the platform-configured sources first. On Linux these
+are `/etc/ssl/cert.pem` and `/etc/ssl/certs`. macOS has no default file or
+directory: its trust store is the keychain, and its `/etc/ssl/cert.pem` is a
+LibreSSL bundle that lags it and lacks newer roots such as GlobalSign Root R46.
+The locked Mozilla bundle is installed from `certifi-ca` at package time and
+is used only when no explicit override or available default source exists, so
+it is the macOS default. Set
 `PYTHON_BUILD_NO_DEFAULT_CA_BUNDLE=1` to disable fallback. Trust data does not
 provide online revocation checking; refresh its lock entry for each release
 and relevant trust changes.
