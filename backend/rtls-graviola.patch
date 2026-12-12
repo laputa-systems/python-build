@@ -7211,9 +7211,10 @@ diff --git a/src/rtls/_ciphers.py b/src/rtls/_ciphers.py
 diff --git a/src/rtls/_constants.py b/src/rtls/_constants.py
 --- a/src/rtls/_constants.py
 +++ b/src/rtls/_constants.py
-@@ -4,16 +4,21 @@
+@@ -4,16 +4,22 @@
  import enum
  import os
++import sys
  
 -PROTOCOL_TLS = 2
 -PROTOCOL_TLS_CLIENT = 16
@@ -7243,7 +7244,7 @@ diff --git a/src/rtls/_constants.py b/src/rtls/_constants.py
  
  
  class TLSVersion(enum.IntEnum):
-@@ -36,6 +41,9 @@
+@@ -36,6 +42,9 @@
  CERT_OPTIONAL = VerifyMode.CERT_OPTIONAL
  CERT_REQUIRED = VerifyMode.CERT_REQUIRED
  
@@ -7253,7 +7254,7 @@ diff --git a/src/rtls/_constants.py b/src/rtls/_constants.py
  
  class VerifyFlags(enum.IntFlag):
      VERIFY_DEFAULT = 0x0
-@@ -57,8 +65,8 @@
+@@ -57,8 +66,8 @@
  
  
  class Options(enum.IntFlag):
@@ -7264,7 +7265,7 @@ diff --git a/src/rtls/_constants.py b/src/rtls/_constants.py
      OP_NO_SSLv3 = 0x02000000
      OP_NO_TLSv1 = 0x04000000
      OP_NO_TLSv1_1 = 0x10000000
-@@ -66,13 +74,12 @@
+@@ -66,13 +75,12 @@
      OP_NO_TLSv1_3 = 0x20000000
      OP_NO_RENEGOTIATION = 0x40000000
      OP_CIPHER_SERVER_PREFERENCE = 0x00400000
@@ -7280,7 +7281,7 @@ diff --git a/src/rtls/_constants.py b/src/rtls/_constants.py
      OP_LEGACY_SERVER_CONNECT = 0x00000004
  
      def __contains__(self, other: object) -> bool:
-@@ -96,8 +103,18 @@
+@@ -96,8 +104,18 @@
  OP_NO_COMPRESSION = Options.OP_NO_COMPRESSION
  OP_NO_TICKET = Options.OP_NO_TICKET
  OP_IGNORE_UNEXPECTED_EOF = Options.OP_IGNORE_UNEXPECTED_EOF
@@ -7300,7 +7301,7 @@ diff --git a/src/rtls/_constants.py b/src/rtls/_constants.py
  
  SSL_ERROR_SSL = 1
  SSL_ERROR_WANT_READ = 2
-@@ -124,30 +141,68 @@
+@@ -124,30 +142,68 @@
  HAS_TLSv1 = False
  HAS_TLSv1_1 = False
  HAS_PSK = False
@@ -7390,14 +7391,18 @@ diff --git a/src/rtls/_constants.py b/src/rtls/_constants.py
  
  
  class AlertDescription(enum.IntEnum):
-@@ -274,13 +329,13 @@
+@@ -274,13 +330,17 @@
  
  def _get_default_verify_paths() -> DefaultVerifyPaths:
      """Return default verify paths (from environment or platform defaults)."""
 -    cafile = os.environ.get("SSL_CERT_FILE")
 -    capath = os.environ.get("SSL_CERT_DIR")
-+    cafile = os.environ.get("SSL_CERT_FILE", "/etc/ssl/cert.pem")
-+    capath = os.environ.get("SSL_CERT_DIR", "/etc/ssl/certs")
++    # macOS keeps its trust store in the keychain; /etc/ssl/cert.pem there is a
++    # LibreSSL bundle that lags it. Darwin reports no default file or directory,
++    # so default verification uses the packaged Mozilla bundle instead.
++    darwin = sys.platform == "darwin"
++    cafile = os.environ.get("SSL_CERT_FILE", "" if darwin else "/etc/ssl/cert.pem")
++    capath = os.environ.get("SSL_CERT_DIR", "" if darwin else "/etc/ssl/certs")
      return DefaultVerifyPaths(
 -        cafile=cafile,
 -        capath=capath,
