@@ -223,6 +223,15 @@ def load_locks() -> tuple[dict, dict, str]:
     return bootstrap, experimental, digest
 
 
+def runtime_base_image(bootstrap: dict) -> str:
+    """The bare fleet Alpine image that runs a packaged candidate; it carries no OpenSSL."""
+    try:
+        image = bootstrap["linux_toolchain"]["runtime_image"]
+        return f"{image['reference']}@{image['digests'][DOCKER_ARCH]}"
+    except (KeyError, TypeError) as error:
+        raise DockerBuildError(f"Linux bootstrap lock names no {DOCKER_ARCH} runtime image") from error
+
+
 def docker_daemon() -> dict:
     raw = checked_run(["docker", "info", "--format", "{{.OSType}}|{{.Architecture}}"])
     try:
@@ -480,7 +489,7 @@ def prepare_toolchain_image(
                     "docker", "build", "--platform", DOCKER_PLATFORM, "--network", "none",
                     "--target", "experimental-toolchain",
                     "--build-arg", f"TOOLCHAIN_IMAGE={base_tag}",
-                    "--build-arg", f"RUNTIME_BASE_IMAGE=alpine@{locked_digest}",
+                    "--build-arg", f"RUNTIME_BASE_IMAGE={runtime_base_image(bootstrap)}",
                     "--build-arg", f"LOCKED_IMAGE_DIGEST={locked_digest}",
                     "--build-arg", f"BOOTSTRAP_INPUTS_SHA256={input_identity}",
                     "--build-arg", f"EXPECTED_TRIPLE={TARGET}",
@@ -845,7 +854,7 @@ def networked_fetch(
 
 
 def build_runtime_image(
-    run_dir: Path, locked_digest: str, candidate_archive: Path
+    run_dir: Path, locked_digest: str, runtime_base: str, candidate_archive: Path
 ) -> tuple[str, dict, str]:
     if candidate_archive.is_symlink() or not candidate_archive.is_file():
         raise DockerBuildError("qualified candidate archive must be a regular file")
@@ -854,6 +863,7 @@ def build_runtime_image(
         {
             "dockerfile": sha256_file(DOCKERFILE),
             "locked_digest": locked_digest,
+            "runtime_base_image": runtime_base,
             "archive_sha256": archive_hash,
         }
     )
@@ -872,12 +882,13 @@ def build_runtime_image(
             archive.parent.mkdir()
             shutil.copy2(candidate_archive, archive)
             (context / ".dockerignore").write_text("")
+            subprocess.run(["docker", "pull", "--platform", DOCKER_PLATFORM, runtime_base], check=True)
             run_logged(
                 [
                     "docker", "build", "--platform", DOCKER_PLATFORM, "--network", "none",
                     "--target", "archive-runtime",
                     "--build-arg", f"TOOLCHAIN_IMAGE=alpine@{locked_digest}",
-                    "--build-arg", f"RUNTIME_BASE_IMAGE=alpine@{locked_digest}",
+                    "--build-arg", f"RUNTIME_BASE_IMAGE={runtime_base}",
                     "--build-arg", f"LOCKED_IMAGE_DIGEST={locked_digest}",
                     "--build-arg", f"ARCHIVE_SHA256={archive_hash}",
                     "--tag", tag, "-f", str(context / "Dockerfile.linux"), str(context),
@@ -889,6 +900,7 @@ def build_runtime_image(
     if (
         labels.get("org.python-build.rtls.locked-image-digest") != locked_digest
         or labels.get("org.python-build.rtls.archive-sha256") != archive_hash
+        or labels.get("org.python-build.rtls.runtime-base-image") != runtime_base
     ):
         raise DockerBuildError("runtime image labels do not bind the locked base and candidate archive")
     return tag, image, archive_hash
@@ -976,6 +988,7 @@ def run_runtime_probe(
         "source_revision": revision,
         "source_dirty": dirty,
         "locked_image_digest": locked_digest,
+        "runtime_base_image": image_record["Config"]["Labels"]["org.python-build.rtls.runtime-base-image"],
         "image_id": inspected_image["Id"],
         "image_architecture": inspected_image["Architecture"],
         "container_user": record["container_user"],
@@ -1432,7 +1445,7 @@ def run_build_and_qualification(
             archive_name, manifest_name,
         )
         runtime_tag, runtime_image, archive_hash = build_runtime_image(
-            run_dir, locked_digest, archive
+            run_dir, locked_digest, runtime_base_image(bootstrap), archive
         )
         run_runtime_probe(
             run_dir, runtime_tag, runtime_image, archive_hash, revision, dirty, daemon, locked_digest,

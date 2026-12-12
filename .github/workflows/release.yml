@@ -201,14 +201,14 @@ jobs:
         include:
           - runs-on: ubuntu-26.04
             platform: linux/amd64
-            runtime_image: alpine@sha256:d56c381f961d307a21b3ca004cf1e3910f106644aefb1f43e654c8a56c4fd395
+            runtime_image: oci.17166969.xyz/fleet/alpine@sha256:86feb33181ae5039b3c7ac006002538dec1903de00931dddf1340f470c542bf2
             uv_target: x86_64-unknown-linux-musl
             uv_key_suffix: linux-x86_64-musl
             expected_machine: x86_64
             uv_sha256: 28d4385f9f9d1d1c7654d85b3855e0e2615b2f6cc13136a2edff858bbdc16ff1
           - runs-on: ubuntu-26.04-arm
             platform: linux/arm64
-            runtime_image: alpine@sha256:260479a1cfaf304c4c20da7f8405d3ce313513dcd534bb743257bdd2fe0f3e2d
+            runtime_image: oci.17166969.xyz/fleet/alpine@sha256:753349961c3a5f8d25f5fb6711bb257ba3d945242d08a1542c46c70c27c958c7
             uv_target: aarch64-unknown-linux-musl
             uv_key_suffix: linux-aarch64-musl
             expected_machine: aarch64
@@ -261,10 +261,9 @@ jobs:
             --env UV_PYTHON_CACHE_DIR \
             --env EXPECTED_PLATFORM=linux \
             "${{ matrix.runtime_image }}" sh -ec '
-              apk add --no-cache ca-certificates curl tar
               test -z "$(find / -xdev -name libgcc_s.so\* -print)"
               archive="uv-$UV_TARGET.tar.gz"
-              curl --fail --location --output "/work/.work/uv-smoke/$archive" \
+              wget --quiet --output-document "/work/.work/uv-smoke/$archive" \
                 "https://releases.astral.sh/github/uv/releases/download/$UV_VERSION/$archive"
               printf "%s  %s\n" "$UV_SHA256" "/work/.work/uv-smoke/$archive" | sha256sum -c -
               tar -xzf "/work/.work/uv-smoke/$archive" -C /work/.work/uv-smoke "uv-$UV_TARGET/uv"

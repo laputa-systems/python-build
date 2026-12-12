@@ -197,12 +197,12 @@ jobs:
             platform: linux/amd64
             triple: x86_64-unknown-linux-musl
             cache-scope: linux-amd64
-            runtime_image: alpine@sha256:d56c381f961d307a21b3ca004cf1e3910f106644aefb1f43e654c8a56c4fd395
+            runtime_image: oci.17166969.xyz/fleet/alpine@sha256:86feb33181ae5039b3c7ac006002538dec1903de00931dddf1340f470c542bf2
           - runs-on: ubuntu-26.04-arm
             platform: linux/arm64
             triple: aarch64-unknown-linux-musl
             cache-scope: linux-arm64
-            runtime_image: alpine@sha256:260479a1cfaf304c4c20da7f8405d3ce313513dcd534bb743257bdd2fe0f3e2d
+            runtime_image: oci.17166969.xyz/fleet/alpine@sha256:753349961c3a5f8d25f5fb6711bb257ba3d945242d08a1542c46c70c27c958c7
     runs-on: ${{ matrix.runs-on }}
     needs: test
     permissions:

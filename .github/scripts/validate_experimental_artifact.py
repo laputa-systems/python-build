@@ -305,6 +305,11 @@ def validate_build_receipts(directory: Path, revision: str) -> dict:
 
     validate_docker_receipt(docker_build, "Docker build receipt", revision)
     validate_docker_receipt(docker_runtime, "Docker runtime receipt", revision)
+    bootstrap_path = Path(__file__).resolve().parents[2] / "bootstrap.lock.json"
+    runtime_image = json.loads(bootstrap_path.read_text(encoding="utf-8"))["linux_toolchain"]["runtime_image"]
+    expected_runtime = f"{runtime_image['reference']}@{runtime_image['digests'][arch['docker_arch']]}"
+    if docker_runtime.get("runtime_base_image") != expected_runtime:
+        raise ValueError("Docker runtime receipt does not use the locked runtime image")
     validate_qualification_receipt(docker_qualification, docker_build, revision)
     expected_build_sha256 = require_digest(
         docker_build.get("linux_build_sha256"), "Docker build receipt's Linux build SHA-256"

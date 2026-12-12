@@ -134,8 +134,9 @@ emulation.
 
 `check` installs each wheel and its check requirements into a fresh uv
 environment of the released interpreter and runs `wheels/checks/<package>.py`
-with `-I`. Linux checks run in the bare locked Alpine image, which carries
-musl and no GCC runtime, so a wheel that needs anything else fails there.
+with `-I`. Linux checks run in the bare fleet Alpine root locked as
+`linux_toolchain.runtime_image`, which carries musl and neither OpenSSL nor a GCC
+runtime, so a wheel that needs anything else fails there.
 Check requirements come from upstream PyPI: a requirement such as pydantic
 cannot reach stuff before the wheel it depends on is published.
 
