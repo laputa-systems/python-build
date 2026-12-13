@@ -58,7 +58,40 @@ RELEASE_TARGETS = ("aarch64-apple-darwin", "x86_64-unknown-linux-musl", "aarch64
 
 
 def pinned_actions(workflow: str) -> list[tuple[str, str]]:
-    return re.findall(r"^\s+uses: ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([^\s]+)", workflow, re.MULTILINE)
+    return re.findall(r"^\s+uses: ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)@([^\s]+)", workflow, re.MULTILINE)
+
+
+def locked_uses(workflow_path: str) -> dict[str, str]:
+    lock = (WORKFLOWS / "actions.lock").read_text()
+    workflows = lock.split("workflows:\n", 1)[1].split("dependencies:\n", 1)[0]
+    workflow = re.search(
+        rf"(?m)^    '{re.escape(workflow_path)}':\n((?:        - '[^']+'\n)*)",
+        workflows,
+    )
+    if workflow is None:
+        return {}
+    references = re.findall(r"(?m)^        - '([^']+)'$", workflow.group(1))
+    dependencies = lock.split("dependencies:\n", 1)[1]
+    commits = {}
+    for dependency in re.finditer(r"(?m)^    '([^']+)':\n((?:        [^\n]*\n)*)", dependencies):
+        commit = re.search(r"(?m)^        commit: 'sha1-([0-9a-f]{40})'$", dependency.group(2))
+        if commit is not None:
+            commits[dependency.group(1)] = commit.group(1)
+    return {reference: commits[reference] for reference in references if reference in commits}
+
+
+def assert_actions_are_pinned(test: unittest.TestCase, workflow: str, workflow_path: str) -> None:
+    references = pinned_actions(workflow)
+    test.assertTrue(references)
+    locked = locked_uses(workflow_path)
+    for action, revision in references:
+        with test.subTest(action=action, revision=revision):
+            if re.fullmatch(r"[0-9a-f]{40}", revision):
+                continue
+            repository = "/".join(action.split("/")[:2])
+            pin = f"{repository}@{revision}"
+            test.assertIn(pin, locked)
+            test.assertRegex(locked[pin], r"\A[0-9a-f]{40}\Z")
 
 
 class WorkflowContractTests(unittest.TestCase):
@@ -66,11 +99,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.workflow = (WORKFLOWS / "release.yml").read_text()
 
     def test_all_actions_use_full_commit_pins(self) -> None:
-        references = pinned_actions(self.workflow)
-        self.assertTrue(references)
-        for action, revision in references:
-            with self.subTest(action=action):
-                self.assertRegex(revision, r"\A[0-9a-f]{40}\Z")
+        assert_actions_are_pinned(self, self.workflow, ".github/workflows/release.yml")
 
     def test_preflight_and_tests_run_before_assembly(self) -> None:
         self.assertFalse((WORKFLOWS / "build.yml").exists())
@@ -184,11 +213,7 @@ class ReferenceWorkflowContractTests(unittest.TestCase):
         self.assertNotIn("push:", self.workflow)
 
     def test_all_actions_use_full_commit_pins(self) -> None:
-        references = pinned_actions(self.workflow)
-        self.assertTrue(references)
-        for action, revision in references:
-            with self.subTest(action=action):
-                self.assertRegex(revision, r"\A[0-9a-f]{40}\Z")
+        assert_actions_are_pinned(self, self.workflow, ".github/workflows/reference-qualification.yml")
 
     def test_tests_run_before_builds(self) -> None:
         tests = self.workflow.index("- name: Run fast controller tests")
