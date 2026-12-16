@@ -6,7 +6,7 @@ This is the single plan for this repository: all current and future work, and th
 
 **Owner decision, 2026-12-16: maintenance and named consumer demand only.** Keep the supported CPython distribution usable and security-current while first-party Python workloads migrate to XSH. No speculative CPython internals, JIT, Serc, alternative native extension loader or broad dependency replacement work. Shared library improvements require a named consumer and bounded qualification; preserve all existing extension, embedding and compatibility checks.
 
-- **Static musl is a fleet requirement; CPython migration is open.** The current
+- **Static musl conversion parked by owner decision, 2026-12-16.** Retain the existing native extension and embedding contract using the narrow musl-dynamic product exception. Existing release gates require reviewed executable exception handling before new promotion; do not invent a replacement loader. Historical compatibility baseline follows. The current
   Linux recipe uses shared libpython and loadable SQLite extensions; the
   checked release contract includes ABI3/native imports, embedding, and `ctypes`.
   The checksum-pinned usr Linux x86-64 build `6f7c0d46` needs a musl
