@@ -4,6 +4,8 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+**Owner decision, 2026-12-16: maintenance and named consumer demand only.** Keep the supported CPython distribution usable and security-current while first-party Python workloads migrate to XSH. No speculative CPython internals, JIT, Serc, alternative native extension loader or broad dependency replacement work. Shared library improvements require a named consumer and bounded qualification; preserve all existing extension, embedding and compatibility checks.
+
 - **Static musl is a fleet requirement; CPython migration is open.** The current
   Linux recipe uses shared libpython and loadable SQLite extensions; the
   checked release contract includes ABI3/native imports, embedding, and `ctypes`.
