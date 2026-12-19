@@ -21,11 +21,13 @@ jobs:
   preflight:
     name: Validate release ref
     runs-on: ubuntu-26.04-arm
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
     outputs:
       default_branch: ${{ steps.ref.outputs.default_branch }}
+      publish: ${{ steps.gate.outputs.publish }}
       reference_run_id: ${{ steps.reference.outputs.run_id }}
     steps:
       - name: Require the default branch
@@ -46,12 +48,24 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-      - name: Require green CI for this commit
+      - name: Require green CI and an unreleased commit
+        id: gate
+        uses: laputa-systems/buildlib/release-gate@release-ae5fd61a0425ddd345f3145f86882a5a5496db67
+        with:
+          workflows: |
+            .github/workflows/ci.yml
+            .github/workflows/lint.yml
+          sha: ${{ github.sha }}
+          default-branch: ${{ steps.ref.outputs.default_branch }}
+          event-name: ${{ github.event_name }}
+          workflow: ${{ github.workflow }}
+      # The gate reports an existing release tag as publish=false. Fail the run instead of ending it green,
+      # so that an already released commit stays an explicit failure that needs inspection.
+      - name: Reject an already released commit
+        if: steps.gate.outputs.publish != 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.sha }}
-          WORKFLOW: ${{ github.workflow }}
-        run: sh .github/workflows/scripts/require-green-ci.sh
+          RELEASE_TAG: release-${{ github.sha }}
+        run: echo "Release rejected; tag $RELEASE_TAG already exists; inspect it before proceeding" >&2 && exit 1
       - name: Require the reference qualification of this commit
         id: reference
         uses: actions/github-script@v9.0.0
@@ -65,6 +79,7 @@ jobs:
   test:
     name: Fast controller tests
     needs: preflight
+    if: needs.preflight.outputs.publish == 'true'
     runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
@@ -85,6 +100,7 @@ jobs:
     name: Assemble release assets
     runs-on: ubuntu-26.04-arm
     needs: [preflight, test]
+    if: needs.preflight.outputs.publish == 'true'
     permissions:
       contents: read
       actions: read
@@ -135,6 +151,7 @@ jobs:
   smoke-macos:
     runs-on: xcode-27
     needs: [preflight, assemble]
+    if: needs.preflight.outputs.publish == 'true'
     permissions:
       contents: read
     steps:
@@ -215,6 +232,7 @@ jobs:
             uv_sha256: 253a17cadcb659ae77a0fe3b9a2f1c14297528d480c421899e61e64d64f24e8f
     runs-on: ${{ matrix.runs-on }}
     needs: [preflight, assemble]
+    if: needs.preflight.outputs.publish == 'true'
     permissions:
       contents: read
     steps:
@@ -286,6 +304,7 @@ jobs:
   release:
     name: Create pre-release
     needs: [preflight, assemble, smoke-macos, smoke-linux]
+    if: needs.preflight.outputs.publish == 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 5
     permissions:
