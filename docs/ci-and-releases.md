@@ -21,7 +21,8 @@ dispatching commit.
 
 `.github/workflows/release.yml` is the release workflow. It runs only on
 `workflow_dispatch`, and its preflight job rejects any ref other than the
-default branch. Preflight also requires a successful
+default branch. Preflight runs Buildlib's `release-gate`, which requires the `ci` and `lint` push runs of the
+commit to have passed, every other run of it to be clear, and `release-<commit>` to be free. It also requires a successful
 `reference-qualification.yml` run of the same commit and passes its run id to
 assembly, which downloads the three `dist-<target>` artifacts from that run. The
 release therefore ships the exact bytes the reference qualification checked.
