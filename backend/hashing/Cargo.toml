@@ -9,7 +9,7 @@ name = "_hashlib_graviola"
 crate-type = ["cdylib"]
 
 [dependencies]
-graviola = { git = "https://github.com/laputa-systems/graviola", rev = "af681b3c6ddcc61b2aa450040a4263d81c528cfb" }
+graviola = { git = "https://github.com/laputa-systems/graviola", rev = "ff4a4bb950d198e53e742ec4b5c5d9d3eb1e1e93" }
 blake2 = { version = "=0.11.0", default-features = false }
 hmac = { version = "=0.13.0", default-features = false }
 md-5 = { version = "=0.11.0", default-features = false }
