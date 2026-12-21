@@ -50,7 +50,7 @@ jobs:
           ref: ${{ github.sha }}
       - name: Require green CI and an unreleased commit
         id: gate
-        uses: laputa-systems/buildlib/release-gate@release-ae5fd61a0425ddd345f3145f86882a5a5496db67
+        uses: laputa-systems/buildlib/release-gate@v0.16.1
         with:
           workflows: |
             .github/workflows/ci.yml
