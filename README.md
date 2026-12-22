@@ -66,5 +66,5 @@ tracker: <https://github.com/laputa-systems/python-build/issues>.
 
 CPython and the bundled native dependencies keep their own licenses; the
 notices and source-acquisition details installed with each artifact are
-recorded in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). This
-repository does not carry a separate top-level LICENSE file.
+recorded in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Original build machinery is licensed under [Apache-2.0](LICENSE).
+See [licensing scope](LICENSING.md).
