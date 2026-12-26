@@ -45,7 +45,35 @@ with a static CRT); no glibc symbols may appear in any payload. Do not claim a
 build-time gain without a clean before-and-after measurement.
 
 Linux artifacts need only musl at run time: the loader and
-`libc.musl-<arch>.so.1`. They do not need Alpine's `libgcc` package, and no
+`libc.musl-<arch>.so.1`. The published
+[`release-13761cde0eb4`](https://github.com/laputa-systems/python-build/releases/tag/release-13761cde0eb4fd3bd8ba85ca14d55b63487f0f12) archives require
+at least the musl 1.2.5 ABI: both architectures' `libpython3.15.so.1.0` import
+`preadv2` and `pwritev2`, which musl 1.2.4 does not export. In a scan of all 64
+ELF files in each archive, these were the only strong imports newly provided
+by 1.2.5; `statx` is weak. On x86-64, Ubuntu 24.04's musl 1.2.4 package
+(`1.2.4-2`) fails at relocation with both missing symbols (exit 127), whereas
+Debian 13's musl 1.2.5 (`1.2.5-3.1~deb13u1`) starts Python 3.15.1 and loads
+all 60 `lib-dynload` extensions. The ARM64 result is an ELF import scan, not
+an execution test. This records the observed artifact requirement rather than
+adding a supported runtime target: release qualification still uses the
+locked Alpine 3.24 runtime (musl 1.2.6).
+
+The x86-64 check uses the unpacked release and the distribution's selected
+loader directly (no system library installation). `PYTHONHOME` is needed in
+this invocation because the loader is the process executable:
+
+```sh
+# prefix is the archive's extracted python/ directory (absolute path).
+# loader is the extracted distribution package's x86_64-linux-musl/libc.so.
+env -i PATH=/usr/bin:/bin PYTHONHOME="$prefix" \
+  "$loader" --library-path "$prefix/lib:$(dirname "$loader")" \
+  "$prefix/bin/python3.15" -s -B -c 'import sys; print(sys.version)'
+```
+
+See [#19](https://github.com/laputa-systems/python-build/issues/19) for the
+original Ubuntu failure.
+
+The archives do not need Alpine's `libgcc` package, and no
 GCC-compiled object is linked into them. The Linux build image installs no
 GCC toolchain package: no `gcc`, `g++`, `libgcc-static`, `libstdc++-dev`,
 `binutils`, or Alpine LLVM. Alpine's `libgcc` and `libstdc++` stay installed
