@@ -197,10 +197,6 @@ impl Writer<'_, '_, '_> {
         self.graph.python_version() >= PythonVersion::Py316
     }
 
-    #[expect(
-        clippy::inline_always,
-        reason = "specialize reference checks at the forced structural-object call sites"
-    )]
     #[inline(always)]
     fn begin_object(&mut self, object: ObjectId, reference_mode: ReferenceMode) -> Option<u8> {
         let reference_mode = if self.flags_only_shared() {
@@ -260,10 +256,6 @@ impl Writer<'_, '_, '_> {
         }
     }
 
-    #[expect(
-        clippy::inline_always,
-        reason = "keep metadata reference resolution in the traversal loop"
-    )]
     #[inline(always)]
     fn interned_string_with_object(&mut self, object: ObjectId, value: &str) {
         self.interned_string_with_value(object, || value);
@@ -278,10 +270,6 @@ impl Writer<'_, '_, '_> {
         self.interned_string_with_hint(object, value, false);
     }
 
-    #[expect(
-        clippy::inline_always,
-        reason = "decode metadata names only when emitting their payload"
-    )]
     #[inline(always)]
     fn interned_string_with_hint<'a>(
         &mut self,

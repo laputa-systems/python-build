@@ -939,10 +939,6 @@ impl<'source> CompilationContext<'source> {
             identifiers.reserve(origins.len());
         }
         let mut canonical = FxHashSet::default();
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "Both provenance sets are only queried for membership."
-        )]
         for (value, origin) in origins {
             if has_frozenset_constants
                 && !context.generated_mangled_strings.contains(value.as_ref())
@@ -955,10 +951,6 @@ impl<'source> CompilationContext<'source> {
                 canonical.insert(value.into_owned());
             }
         }
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "Both provenance sets are only queried for membership."
-        )]
         for (value, origin) in context.dotted_constant_origins.take() {
             if origin == StringConstantOrigin::Interned {
                 canonical.insert(value.clone());
@@ -1141,7 +1133,6 @@ impl<'ast> SourceAnalysis<'ast> {
         }
     }
 
-    #[expect(clippy::inline_always, reason = "avoid per-node visitor calls")]
     #[inline(always)]
     pub(super) fn observe_stmt(&mut self, statement: &'ast Stmt) {
         if let Stmt::Try(statement) = statement
@@ -1245,7 +1236,6 @@ impl<'ast> SourceAnalysis<'ast> {
         }
     }
 
-    #[expect(clippy::inline_always, reason = "avoid per-node visitor calls")]
     #[inline(always)]
     pub(super) fn observe_expr(&mut self, expression: &'ast Expr) {
         match expression {
@@ -1300,7 +1290,6 @@ impl<'ast> SourceAnalysis<'ast> {
         self.record_attribute_effects(attribute);
     }
 
-    #[expect(clippy::inline_always, reason = "avoid per-node visitor calls")]
     #[inline(always)]
     fn record_attribute_effects(&mut self, attribute: &ruff_python_ast::ExprAttribute) {
         // Collect a conservative cache filter in this existing traversal.
@@ -1526,10 +1515,6 @@ impl Compiler<'_> {
     }
 
     /// Locate setup instructions that precede the elision of their opening statement.
-    #[expect(
-        clippy::inline_always,
-        reason = "avoid call overhead for the common cached source-location path"
-    )]
     #[inline(always)]
     pub(super) fn physical_source_location(
         &self,

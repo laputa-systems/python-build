@@ -10,7 +10,6 @@ use crate::assembler::Assembler;
 use crate::target::code_flags::{CO_FUTURE_ANNOTATIONS, CO_FUTURE_BARRY_AS_BDFL};
 // The generated opcode module is the compiler lowering vocabulary; spelling out this nearly
 // complete import would obscure which imports carry higher-level meaning.
-#[allow(clippy::wildcard_imports)]
 use crate::target::opcodes::*;
 
 mod constant;

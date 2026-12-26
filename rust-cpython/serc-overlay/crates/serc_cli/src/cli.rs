@@ -803,12 +803,6 @@ fn read_source(path: &Path, metadata: Option<&std::fs::Metadata>) -> io::Result<
 ///
 /// CPython first exposes `st_mtime` as a float, then truncates toward zero and wraps
 /// modulo 2^32. Rounding can move a nanosecond timestamp into the next second.
-#[expect(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "match CPython's floating-point stat time; the final remainder fits in u32"
-)]
 fn encode_mtime(modified: SystemTime) -> u32 {
     let (seconds, nanos) = match modified.duration_since(UNIX_EPOCH) {
         Ok(duration) => (i128::from(duration.as_secs()), duration.subsec_nanos()),

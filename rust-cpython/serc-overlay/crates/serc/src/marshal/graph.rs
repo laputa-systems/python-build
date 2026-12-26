@@ -678,10 +678,6 @@ impl<'a> ObjectGraph<'a> {
         first
     }
 
-    #[expect(
-        clippy::inline_always,
-        reason = "keep repeated dense metadata visits in the traversal loop"
-    )]
     #[inline(always)]
     fn record_metadata_string(
         &mut self,
@@ -719,10 +715,6 @@ impl<'a> ObjectGraph<'a> {
         self.record_new_metadata_string(kind, value(), slot_index)
     }
 
-    #[expect(
-        clippy::inline_always,
-        reason = "merge first-seen metadata handling into its caller"
-    )]
     #[inline(always)]
     fn record_new_metadata_string(
         &mut self,
@@ -2571,10 +2563,6 @@ fn intern_explicit_constants<'a>(
         }
         return;
     }
-    #[expect(
-        clippy::iter_over_hash_type,
-        reason = "These sets are only queried for membership after all explicit constants are interned."
-    )]
     for value in explicitly_interned {
         interned_strings.insert(value);
         // A later key tuple must preserve an earlier ordinary literal's cache identity.
@@ -2909,10 +2897,6 @@ impl<'code> MarshalVisitor<'code> for GraphVisitor<'_, 'code> {
         }
     }
 
-    #[expect(
-        clippy::inline_always,
-        reason = "keep repeated dense metadata visits in the traversal loop"
-    )]
     #[inline(always)]
     fn metadata_string(&mut self, value: &'code str, metadata_id: Option<MetadataId>) {
         let first = self.graph.record_metadata_string(
@@ -2925,10 +2909,6 @@ impl<'code> MarshalVisitor<'code> for GraphVisitor<'_, 'code> {
         }
     }
 
-    #[expect(
-        clippy::inline_always,
-        reason = "decode metadata names only on their first dense visit"
-    )]
     #[inline(always)]
     fn metadata_name(&mut self, value: &'code Name, metadata_id: Option<MetadataId>) {
         let first = self.graph.record_metadata_string(

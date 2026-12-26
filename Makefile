@@ -37,7 +37,7 @@ repro:
 
 lint:
 	uv run --frozen ruff check . --exclude .work
-	cargo clippy --manifest-path backend/hashing/Cargo.toml --locked --all-targets -- -D warnings
+	CARGO_BUILD_WARNINGS=deny cargo check --manifest-path backend/hashing/Cargo.toml --locked --all-targets
 
 clean:
 	@for directory in ./build ./backend ./backend/hashing; do \

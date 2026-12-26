@@ -958,10 +958,6 @@ impl Compiler<'_> {
         }
         cellvars.extend(inlined_cellvars.iter().copied());
         let mut captures = Vec::new();
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "Capture records are sorted by emitted identity before closure emission."
-        )]
         for &name in required_names {
             if type_names.contains(&name) || emitted_type_names.contains(&name) {
                 continue;
@@ -1173,10 +1169,6 @@ impl Compiler<'_> {
                 body_free_aliases.extend([(name, physical), (physical, physical)]);
             }
         }
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "Capture records are sorted by emitted identity before closure emission."
-        )]
         for &name in &class_plan.unmangled_required {
             if let Some(index) = self.physical_closure_index(name)? {
                 captures.push((name, index));

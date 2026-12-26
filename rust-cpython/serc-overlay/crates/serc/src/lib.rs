@@ -144,7 +144,6 @@ mod phase_profile {
         SUB_TOTALS.with(|totals| totals.borrow_mut().clear());
     }
 
-    #[allow(clippy::print_stderr)]
     impl Drop for Profiler {
         fn drop(&mut self) {
             if self.enabled {

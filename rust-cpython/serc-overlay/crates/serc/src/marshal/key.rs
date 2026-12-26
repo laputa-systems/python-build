@@ -63,10 +63,6 @@ pub(super) enum ObjectKey<'a> {
 }
 
 impl Hash for ObjectKey<'_> {
-    #[expect(
-        clippy::inline_always,
-        reason = "specialize hashing for statically known marshal key variants"
-    )]
     #[inline(always)]
     fn hash<H: Hasher>(&self, state: &mut H) {
         std::mem::discriminant(self).hash(state);
@@ -112,10 +108,6 @@ pub(super) struct HashedObjectKey<'a> {
 }
 
 impl<'a> HashedObjectKey<'a> {
-    #[expect(
-        clippy::inline_always,
-        reason = "specialize precomputed key hashes at traversal call sites"
-    )]
     #[inline(always)]
     fn new(key: ObjectKey<'a>) -> Self {
         let mut hasher = FxHasher::default();
@@ -1330,10 +1322,6 @@ pub(super) fn should_intern(value: &str) -> bool {
 
     let (blocks, tail) = value.as_bytes().as_chunks::<128>();
     for block in blocks {
-        #[expect(
-            clippy::needless_bitwise_bool,
-            reason = "eager byte predicates let LLVM vectorize the block"
-        )]
         let valid = block.iter().fold(true, |valid, &byte| {
             let letter = (byte | 0x20).wrapping_sub(b'a') <= b'z' - b'a';
             let digit = byte.wrapping_sub(b'0') <= 9;

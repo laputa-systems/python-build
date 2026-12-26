@@ -277,10 +277,6 @@ impl LayoutAssembler {
             for (_, label) in first_region_starts.into_iter().flatten() {
                 label_flags[label.index()] |= SETUP_BOUNDARY;
             }
-            #[expect(
-                clippy::iter_over_hash_type,
-                reason = "Each boundary sets an independent indexed flag."
-            )]
             for label in &self.preserved_block_boundaries {
                 if let Some(flags) = label_flags.get_mut(label.index()) {
                     *flags |= BLOCK_BOUNDARY;

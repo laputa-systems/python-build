@@ -166,10 +166,6 @@ impl Compiler<'_> {
             Scope::Module | Scope::Function { .. } => self.can_provide_closure_id(name),
         });
         if arena.deferred_annotations || definition.type_params.is_some() {
-            #[expect(
-                clippy::iter_over_hash_type,
-                reason = "Annotation captures are inserted in lexical order."
-            )]
             for &name in &source_plan.annotation_references {
                 let captures_name = match &self.unit.scope {
                     // Method annotation thunks are created by the class body and can capture the
@@ -1079,10 +1075,6 @@ impl FunctionPlan {
             locals.insert(parameter.name.as_str());
         }
         let mut parameter_names = locals.names.iter().cloned().collect::<FxHashSet<_>>();
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "Runtime uses claim source-order positions; unused names are filtered and capture-only cells are sorted during lowering."
-        )]
         for name in local_annotation_bindings {
             locals.insert_annotation_only(&name);
         }
@@ -1504,10 +1496,6 @@ impl FunctionPlan {
         plan.inlined_comprehension_cellvars
             .extend(comprehension_fast_cellvars);
         if private_name.is_some() && plan.cellvars.len() > 1 {
-            #[expect(
-                clippy::iter_over_hash_type,
-                reason = "Only the lookup keys are collected here. Cell ordering uses their spellings."
-            )]
             for &name in &plan.cellvars {
                 if let Cow::Owned(spelling) = mangle_name(names.resolve(name), private_name) {
                     plan.cell_sort_names.insert(name, spelling);

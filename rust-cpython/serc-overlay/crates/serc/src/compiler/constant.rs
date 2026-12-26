@@ -1629,10 +1629,6 @@ enum ConstantEquality {
 }
 
 impl ConstantEquality {
-    #[expect(
-        clippy::float_cmp,
-        reason = "CPython constant deduplication uses exact numeric equality"
-    )]
     fn equal(self, left: &Constant, right: &Constant) -> bool {
         match (left, right) {
             (Constant::NonReflexive(left), Constant::NonReflexive(right)) => {
@@ -1892,10 +1888,6 @@ fn significant_digits(digits: &[u16]) -> &[u16] {
         .map_or(0, |index| index + 1)]
 }
 
-#[expect(
-    clippy::float_cmp,
-    reason = "CPython constant deduplication uses exact numeric equality"
-)]
 fn numeric_reals_equal(left: &NumericReal, right: &NumericReal) -> bool {
     match (left, right) {
         (NumericReal::Float(left), NumericReal::Float(right)) => left == right,
@@ -2807,10 +2799,6 @@ fn integer_digits(mut value: u64) -> Vec<u16> {
     digits
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "CPython mixed float folding rounds integer operands to binary64"
-)]
 fn constant_as_float(constant: &Constant) -> Option<f64> {
     match constant {
         Constant::Bool(value) => Some(f64::from(*value)),
@@ -2823,10 +2811,6 @@ fn constant_as_float(constant: &Constant) -> Option<f64> {
     }
 }
 
-#[expect(
-    clippy::float_cmp,
-    reason = "CPython checks real exponents for exact binary64 integrality"
-)]
 fn fold_float_power(base: f64, exponent: f64) -> Option<Constant> {
     // float_pow returns the selected NaN operand directly, preserving its sign and payload.
     if exponent == 0.0 {
@@ -2998,10 +2982,6 @@ fn fold_integer_true_divide(left: &Constant, right: &Constant) -> Option<f64> {
 }
 
 /// Converts integers in the consecutive binary64 range without rounding either operand.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "the magnitude fits in the binary64 significand"
-)]
 fn exact_integer_as_float(value: &Constant) -> Option<f64> {
     const LIMIT: u64 = 1 << f64::MANTISSA_DIGITS;
     match value {
@@ -3561,10 +3541,6 @@ pub(super) fn folded_bool_operand(
     }
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "CPython complex folding intentionally rounds integer operands to binary64"
-)]
 fn constant_complex_parts(constant: &Constant) -> Option<(f64, f64)> {
     match constant {
         Constant::Bool(value) => Some((f64::from(*value), 0.0)),
@@ -3856,10 +3832,6 @@ fn fold_complex_division(
     Some(Constant::Complex { real, imag })
 }
 
-#[expect(
-    clippy::float_cmp,
-    reason = "CPython checks complex exponents for exact binary64 integrality"
-)]
 fn fold_complex_power(
     base: &Constant,
     exponent: &Constant,
@@ -3917,10 +3889,6 @@ fn fold_complex_power(
         return (!real.is_infinite() && !imag.is_infinite())
             .then_some(Constant::Complex { real, imag });
     }
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "the exact integral exponent is bounded to CPython's [-100, 100] fast path"
-    )]
     let exponent = exponent_real as i64;
     let product = |left, right| match profile {
         Some(profile) => native_profile::product(left, right, profile),
@@ -5027,10 +4995,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::float_cmp,
-        reason = "The reference comparison preserves exact Python numeric equality"
-    )]
     fn integer_value_equality_matches_numeric_normalization() {
         let mut values = vec![
             Constant::Bool(false),
