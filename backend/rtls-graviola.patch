@@ -8962,9 +8962,10 @@ new file mode 100644
 diff --git a/src/rtls/_object.py b/src/rtls/_object.py
 --- a/src/rtls/_object.py
 +++ b/src/rtls/_object.py
-@@ -1,12 +1,17 @@
+@@ -1,12 +1,18 @@
  from __future__ import annotations
  
++import threading
 +import weakref
  from typing import TYPE_CHECKING, Any
  
@@ -8980,7 +8981,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
      SSL_ERROR_WANT_READ,
  )
  from ._exceptions import (
-@@ -19,6 +24,11 @@
+@@ -19,6 +25,11 @@
  if TYPE_CHECKING:
      from ._context import TLSContext
  
@@ -8992,7 +8993,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
  # Map protocol version u16 → TLSVersion string for cipher() tuple
  _VERSION_MAP = {
-@@ -40,7 +50,77 @@
+@@ -40,7 +51,77 @@
  }
  
  
@@ -9071,7 +9072,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
      """Sans-I/O TLS object — equivalent of ``ssl.SSLObject``.
  
      Created by ``TLSContext.wrap_bio(incoming, outgoing, ...)``.
-@@ -57,33 +137,56 @@
+@@ -57,33 +138,59 @@
          outgoing: MemoryBIO,
          server_side: bool = False,
          server_hostname: str | None = None,
@@ -9106,6 +9107,9 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
 +        self._waiting = 0
          self._maybe_buffered = False
 -
++        # Records must reach the outgoing BIO in the order rustls made them,
++        # also when one thread reads while another writes.
++        self._record_lock = threading.Lock()
          # Build the Rust connection via the context's config builder
 -        self._init_connection()
 -
@@ -9136,10 +9140,23 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
          # After building client connection, the state machine immediately
          # has a ClientHello to send — flush it to the outgoing BIO
-@@ -99,36 +202,104 @@
-                 self._outgoing.write(data)
-             else:
-                 break
+@@ -93,42 +200,111 @@
+         """Move any ciphertext from the Rust state machine to the outgoing BIO."""
+         if self._conn is None:
+             return
+-        while self._conn.wants_write():
+-            data = self._conn.write_tls()
+-            if data:
+-                self._outgoing.write(data)
+-            else:
+-                break
++        with self._record_lock:
++            while self._conn.wants_write():
++                data = self._conn.write_tls()
++                if data:
++                    self._outgoing.write(data)
++                else:
++                    break
 +
 +    def _dispatch_message_events(self) -> None:
 +        if self._conn is not None:
@@ -9264,7 +9281,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
      def do_handshake(self) -> None:
          """Perform the TLS handshake.
  
-@@ -137,8 +308,14 @@
+@@ -137,8 +313,14 @@
          """
          if self._handshake_done:
              return
@@ -9281,7 +9298,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
          self._pump_incoming()
  
          # Process the TLS records
-@@ -146,124 +323,112 @@
+@@ -146,124 +328,113 @@
              self._conn.process_new_packets()
          except SSLError:
              # Flush any alert that rustls wants to send
@@ -9433,17 +9450,23 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
 +        close_notify and everything before it.
 +        """
 +        while not self._peer_closed:
-+            ciphertext = b""
-+            if self._waiting < max(max_len, 1):
-+                ciphertext = self._incoming._peek(max_len + _RECORD_SIZE)
-+            if not ciphertext and not self._maybe_buffered:
-+                return b""
              try:
 -                plaintext, unconsumed = self._conn.decrypt_incoming(ciphertext, max_len)
 -            except SSLZeroReturnError:
-+                taken, plaintext, events, outgoing, waiting, ended = (
-+                    self._conn.receive(ciphertext, max_len)
-+                )
++                with self._record_lock:
++                    ciphertext = b""
++                    if self._waiting < max(max_len, 1):
++                        ciphertext = self._incoming._peek(max_len + _RECORD_SIZE)
++                    if not ciphertext and not self._maybe_buffered:
++                        return b""
++                    taken, plaintext, events, outgoing, waiting, ended = (
++                        self._conn.receive(ciphertext, max_len)
++                    )
++                    self._waiting = waiting
++                    self._maybe_buffered = ended or waiting > 0
++                    self._incoming._consume(taken)
++                    if outgoing:
++                        self._outgoing.write(outgoing)
 +            except SSLError:
 +                self._dispatch_message_events()
 -                self._peer_closed = True
@@ -9464,11 +9487,6 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
 -            raise
 -        self._maybe_buffered = bool(plaintext)
 -        return plaintext
-+            self._waiting = waiting
-+            self._maybe_buffered = ended or waiting > 0
-+            self._incoming._consume(taken)
-+            if outgoing:
-+                self._outgoing.write(outgoing)
 +            self._call_message_callback(events)
 +            if plaintext or waiting:
 +                return plaintext
@@ -9477,7 +9495,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
      def write(self, data: bytes | bytearray | memoryview) -> int:
          """Write plaintext data to be encrypted and sent.
-@@ -271,32 +436,49 @@
+@@ -271,32 +442,50 @@
          Returns number of bytes written. The encrypted ciphertext is
          placed in the outgoing BIO for the transport to send.
          """
@@ -9500,8 +9518,9 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
 -
 -        return n
 +        view = memoryview(data).cast("B")[:_WRITE_SIZE]
-+        count, events, ciphertext = self._conn.send(view)
-+        self._outgoing.write(ciphertext)
++        with self._record_lock:
++            count, events, ciphertext = self._conn.send(view)
++            self._outgoing.write(ciphertext)
 +        self._call_message_callback(events)
 +        return count
  
@@ -9544,7 +9563,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
      def getpeercert(self, binary_form: bool = False) -> dict | bytes | None:
          """Return the peer's certificate.
-@@ -309,26 +491,25 @@
+@@ -309,26 +498,25 @@
          is False, returns {} (empty dict) after handshake — the cert is
          not validated so its contents are not exposed.
          """
@@ -9582,7 +9601,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
      def cipher(self) -> tuple[str, str, int] | None:
          """Return a 3-tuple (cipher_name, tls_version, secret_bits) or None."""
-@@ -349,15 +530,23 @@
+@@ -349,15 +537,23 @@
          return (openssl_name, version_str, bits)
  
      def shared_ciphers(self) -> list[tuple[str, str, int]] | None:
@@ -9615,7 +9634,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
      def version(self) -> str | None:
          """Return the negotiated TLS version string, e.g. 'TLSv1.3'."""
-@@ -366,6 +555,22 @@
+@@ -366,6 +562,22 @@
              return None
          return _VERSION_MAP.get(v, None)
  
@@ -9638,7 +9657,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
      def selected_alpn_protocol(self) -> str | None:
          """Return the selected ALPN protocol as a string, or None."""
          proto = self._conn.alpn_protocol()
-@@ -386,8 +591,11 @@
+@@ -386,8 +598,11 @@
          return self._conn.pending()
  
      def get_channel_binding(self, cb_type: str = "tls-unique") -> bytes | None:
@@ -9652,7 +9671,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
      def getpeername(self) -> tuple | None:
          """SSLObject doesn't have a socket, so no peername."""
-@@ -400,6 +608,16 @@
+@@ -400,6 +615,16 @@
  
      @context.setter
      def context(self, ctx: TLSContext) -> None:
@@ -9669,7 +9688,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
          self._context = ctx
  
      @property
-@@ -411,50 +629,65 @@
+@@ -411,50 +636,65 @@
          return self._server_hostname
  
      @property
@@ -9770,7 +9789,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
      if _HAS_ECH:
  
-@@ -476,3 +709,134 @@
+@@ -476,3 +716,134 @@
              except AttributeError:
                  # Server connections don't have ech_status
                  return "not_offered"
@@ -10046,13 +10065,14 @@ diff --git a/src/rtls/_rustls.pyi b/src/rtls/_rustls.pyi
 diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
 --- a/src/rtls/_socket.py
 +++ b/src/rtls/_socket.py
-@@ -1,20 +1,34 @@
+@@ -1,20 +1,35 @@
  from __future__ import annotations
  
 +import ctypes
  import errno
 +import operator
 +import os
++import select
  import socket
 -from typing import TYPE_CHECKING, Any
 -
@@ -10085,7 +10105,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
  from ._stdlib import ssl as _stdlib_ssl
  
  if TYPE_CHECKING:
-@@ -25,6 +39,95 @@
+@@ -25,6 +40,95 @@
  
  # Size of each ciphertext read from the underlying network socket.
  _SOCKET_READ_BUFFER_SIZE = 65536
@@ -10181,7 +10201,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
  
  
  class TLSSocket(_stdlib_ssl.SSLSocket):
-@@ -42,22 +145,35 @@
+@@ -42,22 +146,35 @@
  
      def __init__(
          self,
@@ -10220,7 +10240,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          self._closed = False
  
          # Take over the underlying socket's fd.
-@@ -91,47 +207,143 @@
+@@ -91,47 +208,143 @@
          else:
              self.settimeout(_timeout)
  
@@ -10381,7 +10401,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          if self._do_handshake_on_connect:
              self.do_handshake()
  
-@@ -139,18 +351,30 @@
+@@ -139,18 +352,30 @@
          """Connect and perform TLS handshake, returning error code."""
          if self._server_side:
              raise ValueError("can't connect in server-side mode")
@@ -10416,7 +10436,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          if self._sslobj_internal is None:
              self._create_sslobj()
  
-@@ -160,11 +384,17 @@
+@@ -160,11 +385,17 @@
 -        self._do_handshake_loop(timeout)
 +        try:
 +            if timeout == 0.0 and block:
@@ -10437,7 +10457,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
              except SSLWantReadError:
                  # Flush any outgoing data (handshake messages)
                  self._flush_outgoing()
-@@ -172,29 +402,77 @@
+@@ -172,29 +403,77 @@
                  self._pull_incoming(timeout)
              except SSLWantWriteError:
                  self._flush_outgoing()
@@ -10524,7 +10544,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          if buflen == 0:
              return b""
          obj = self._sslobj_internal
-@@ -202,107 +480,192 @@
+@@ -202,107 +481,238 @@
              raise SSLError("SSL handshake not done")
          if obj._shutdown:
              return b""
@@ -10556,7 +10576,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
 -            # 2. Flush any control messages queued by rustls.
 -            self._flush_outgoing()
 +                # 2. Flush any control messages queued by rustls.
-+                self._flush_outgoing()
++                self._flush_before_read()
  
              # 3. Read more ciphertext directly from the network.
              try:
@@ -10679,6 +10699,37 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
 +            raise ValueError("Write on closed or unwrapped SSL socket.")
          return self.send(data)
  
++    def _flush_before_read(self) -> None:
++        """Send pending ciphertext, but not at the cost of a read.
++
++        A full connection may only empty after this side reads, also when
++        another thread is writing.
++        """
++        if not self._pending_ciphertext and not self._outgoing.pending:
++            return
++        timeout = self.gettimeout()
++        if timeout == 0:
++            self._flush_outgoing()
++            return
++        poller = select.poll()
++        poller.register(self, select.POLLIN | select.POLLOUT)
++        wait = None if timeout is None else timeout * 1000
++        while True:
++            with self._ciphertext_condition:
++                if self._ciphertext_write_in_progress:
++                    return  # That thread sends this too.
++                self._ciphertext_write_in_progress = True
++            try:
++                self._send_pending(self._send_now)
++                return
++            except BlockingIOError:
++                pass
++            ready = poller.poll(wait)
++            if not ready:
++                raise socket.timeout("timed out")
++            if ready[0][1] & ~select.POLLOUT:
++                return
++
      def _flush_outgoing(self) -> None:
          """Send any pending ciphertext from the outgoing BIO to the network."""
 -        data = self._outgoing.read()
@@ -10709,16 +10760,33 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
 +            self._ciphertext_write_in_progress = True
 +
 +        try:
++            self._send_pending(lambda data: socket.socket.send(self, data))
++        except BlockingIOError as error:
++            raise SSLWantWriteError(
++                SSL_ERROR_WANT_WRITE, "The operation did not complete (write)"
++            ) from error
++
++    def _send_now(self, data: bytes) -> int:
++        writable = select.poll()
++        writable.register(self, select.POLLOUT)
++        if not writable.poll(0):
++            raise BlockingIOError(errno.EAGAIN, "The connection is full")
++        return socket.socket.send(self, data, socket.MSG_DONTWAIT)
++
++    def _send_pending(self, send: Callable[[bytes], int]) -> None:
++        """Send until nothing is left, then end this thread's turn to write."""
++        try:
 +            while True:
 +                with self._ciphertext_condition:
 +                    if not self._pending_ciphertext:
 +                        data = self._outgoing.read(_SOCKET_WRITE_BUFFER_SIZE)
 +                        if not data:
++                            self._end_write()
 +                            return
 +                        self._pending_ciphertext.extend(data)
 +                    data = bytes(self._pending_ciphertext)
 +
-                 try:
+-                try:
 -                    n = socket.socket.send(self, data[total:])
 -                    if n == 0:
 -                        raise SSLError("connection closed during TLS write")
@@ -10726,21 +10794,20 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
 -                except BlockingIOError:
 -                    # For non-blocking sockets, retry
 -                    continue
-+                    sent = socket.socket.send(self, data)
-+                except BlockingIOError as error:
-+                    raise SSLWantWriteError(
-+                        SSL_ERROR_WANT_WRITE,
-+                        "The operation did not complete (write)",
-+                    ) from error
++                sent = send(data)
 +                if sent == 0:
 +                    raise SSLError("connection closed during TLS write")
 +
 +                with self._ciphertext_condition:
 +                    del self._pending_ciphertext[:sent]
-+        finally:
-+            with self._ciphertext_condition:
-+                self._ciphertext_write_in_progress = False
-+                self._ciphertext_condition.notify_all()
++        except BaseException:
++            self._end_write()
++            raise
++
++    def _end_write(self) -> None:
++        with self._ciphertext_condition:
++            self._ciphertext_write_in_progress = False
++            self._ciphertext_condition.notify_all()
  
      def _pull_incoming(self, timeout: float | None = None) -> None:
          """Read ciphertext from the network into the incoming BIO."""
@@ -10766,7 +10833,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
                  )
              raise
  
-@@ -311,11 +674,42 @@
+@@ -311,11 +721,42 @@
  
          self._incoming.write(data)
  
@@ -10809,7 +10876,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
  
      def cipher(self) -> tuple[str, str, int] | None:
          """Return cipher info tuple."""
-@@ -334,6 +728,21 @@
+@@ -334,6 +775,21 @@
              return None
          return self._sslobj_internal.version()
  
@@ -10831,7 +10898,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
      def selected_alpn_protocol(self) -> str | None:
          if self._sslobj_internal is None:
              return None
-@@ -351,28 +760,34 @@
+@@ -351,28 +807,34 @@
          return self._sslobj_internal.pending()
  
      def get_channel_binding(self, cb_type: str = "tls-unique") -> bytes | None:
@@ -10885,7 +10952,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          socket.socket.shutdown(self, how)
  
      def close(self) -> None:
-@@ -401,6 +816,7 @@
+@@ -401,6 +863,7 @@
              except Exception:  # Defensive:
                  pass
              self._sslobj_internal = None
@@ -10893,7 +10960,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          socket.socket._real_close(self)  # type: ignore[attr-defined]
  
      @property  # type: ignore[override]
-@@ -409,6 +825,8 @@
+@@ -409,6 +872,8 @@
  
      @context.setter
      def context(self, ctx: TLSContext) -> None:
@@ -10902,7 +10969,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          self._rtls_context = ctx
  
      @property
-@@ -419,57 +837,114 @@
+@@ -419,57 +884,114 @@
      def server_hostname(self) -> str | None:  # type: ignore[override]
          return self._server_hostname
  
@@ -11041,7 +11108,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
  
      def __enter__(self) -> TLSSocket:
          return self
-@@ -501,17 +976,38 @@
+@@ -501,17 +1023,38 @@
          server_hostname: str | None = None,
          do_handshake_on_connect: bool = True,
          suppress_ragged_eofs: bool = True,
@@ -11082,7 +11149,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
  
          try:
              sock.getpeername()
-@@ -530,13 +1026,16 @@
+@@ -530,13 +1073,16 @@
                      raise
  
      def _create_sslobj(self) -> None:
@@ -11100,7 +11167,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
  
      def connect(self, addr: Any) -> None:
          if self._server_side:
-@@ -562,7 +1061,14 @@
+@@ -562,7 +1108,14 @@
                  self.do_handshake()
          return result
  
@@ -11116,7 +11183,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          if self._sslobj_internal is None:
              self._create_sslobj()
          while True:
-@@ -575,6 +1081,12 @@
+@@ -575,6 +1128,12 @@
                  self._pull_incoming()
              except SSLWantWriteError:
                  self._flush_outgoing()
@@ -11129,7 +11196,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
  
      def send(self, data: bytes, flags: int = 0) -> int:
          if flags:
-@@ -595,6 +1107,8 @@
+@@ -595,6 +1154,8 @@
      def recv(self, buflen: int = _DEFAULT_BUFFER_SIZE, flags: int = 0) -> bytes:
          if flags:
              raise ValueError("non-zero flags not allowed on TLS sockets")
@@ -11138,7 +11205,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          if buflen == 0:
              return b""
          obj = self._sslobj_internal
-@@ -604,9 +1118,9 @@
+@@ -604,9 +1165,9 @@
              return b""
  
          while True:
@@ -11150,7 +11217,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
                  except SSLZeroReturnError:
                      return b""
                  if data:
-@@ -615,25 +1129,45 @@
+@@ -615,25 +1176,45 @@
              self._flush_outgoing()
              chunk = self._transport.recv(_SOCKET_READ_BUFFER_SIZE)
              if not chunk:
@@ -11206,7 +11273,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
  
      def write(self, data: bytes) -> int:
          return self.send(data)
-@@ -644,9 +1178,11 @@
+@@ -644,9 +1225,11 @@
              self._transport.sendall(data)
  
      def _pull_incoming(self) -> None:
@@ -11221,7 +11288,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          self._incoming.write(data)
  
      def getpeercert(self, binary_form: bool = False) -> dict | bytes | None:
-@@ -660,6 +1196,15 @@
+@@ -660,6 +1243,15 @@
      def version(self) -> str | None:
          return self._sslobj_internal.version() if self._sslobj_internal else None
  
@@ -11237,7 +11304,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
      def selected_alpn_protocol(self) -> str | None:
          if self._sslobj_internal is None:
              return None
-@@ -668,17 +1213,33 @@
+@@ -668,17 +1260,33 @@
      def pending(self) -> int:
          return self._sslobj_internal.pending() if self._sslobj_internal else 0
  
@@ -11276,7 +11343,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          self._transport.shutdown(how)
  
      def close(self) -> None:
-@@ -694,14 +1255,14 @@
+@@ -694,14 +1302,14 @@
              self._sslobj_internal = None
          self._transport.close()
  
@@ -11297,7 +11364,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          return self._sslobj_internal.get_unverified_chain()
  
      @property
-@@ -717,11 +1278,35 @@
+@@ -717,11 +1325,35 @@
          return self._server_hostname
  
      @property

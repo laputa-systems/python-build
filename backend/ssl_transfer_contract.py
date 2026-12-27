@@ -306,6 +306,45 @@ class SSLTransferContract(unittest.TestCase):
                 break
         self.assertTrue(line)
 
+    def test_one_thread_reads_while_another_writes(self):
+        self.addCleanup(sys.setswitchinterval, sys.getswitchinterval())
+        block, blocks = b"d" * 16384, 400
+        for version in VERSIONS:
+            with self.subTest(version=version):
+                client, server = connected_sockets(self, version)
+                sys.setswitchinterval(1e-5)
+                received, errors = [], []
+
+                def run(work, sock, errors=errors):
+                    try:
+                        work(sock)
+                    except OSError as error:
+                        errors.append(error)
+                        with contextlib.suppress(OSError):
+                            sock.shutdown(socket.SHUT_RDWR)
+
+                def send(sock):
+                    for _ in range(blocks):
+                        sock.sendall(block)
+
+                def receive(sock, received=received):
+                    count = 0
+                    while count < blocks * len(block) and (data := sock.recv(5000)):
+                        count += len(data)
+                    received.append(count)
+
+                threads = [
+                    threading.Thread(target=run, args=(work, sock), daemon=True)
+                    for sock in (client, server)
+                    for work in (receive, send)
+                ]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join(10)
+                self.assertEqual(errors, [])
+                self.assertEqual(received, [blocks * len(block)] * 2)
+
     def test_bio_write_takes_all_data(self):
         data = b"w" * 300000
         pair = Pair()
