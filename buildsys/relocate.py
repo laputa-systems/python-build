@@ -18,6 +18,7 @@ so a literal '$ORIGIN' reaches the ELF dynamic section unescaped.
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import shlex
@@ -406,6 +407,50 @@ def _fix_shell_python_config_script(source: str, path: Path) -> str:
     return output.replace("#!/bin/sh\n", "#!/bin/sh\n" + helper, 1)
 
 
+def _relocate_pkg_config(install: Path, configure_prefix: str) -> list[Path]:
+    """Let `pkg-config` find the headers and library wherever the tree is."""
+    changed = []
+    for path in sorted((install / "lib" / "pkgconfig").glob("python*.pc")):
+        if path.is_symlink():
+            continue
+        source = path.read_text()
+        cleaned, count = re.subn(
+            rf"(?m)^prefix={re.escape(configure_prefix)}$",
+            lambda _: "prefix=${pcfiledir}/../..",
+            source,
+        )
+        if count != 1 or configure_prefix in cleaned:
+            raise RelocationError(f"unexpected pkg-config prefix in {path}")
+        path.write_text(cleaned)
+        changed.append(path)
+    return changed
+
+
+def _relocate_build_details(install: Path, configure_prefix: str) -> list[Path]:
+    """Use the relative paths that the build-details.json format allows."""
+    changed = []
+    for path in sorted((install / "lib").glob("python*/build-details.json")):
+        details = json.loads(path.read_text())
+        if details.get("base_prefix") != configure_prefix:
+            raise RelocationError(f"unexpected base_prefix in {path}")
+        # base_prefix is relative to this file, every other path to base_prefix.
+        for table, key in (
+            (details, "base_interpreter"),
+            *((details.get("libpython", {}), key)
+              for key in ("dynamic", "dynamic_stableabi", "static")),
+            *((details.get("c_api", {}), key) for key in ("headers", "pkgconfig_path")),
+        ):
+            if key in table:
+                table[key] = os.path.relpath(table[key], configure_prefix)
+        details["base_prefix"] = os.path.relpath(install, path.parent)
+        cleaned = json.dumps(details, indent=2) + "\n"
+        if configure_prefix in cleaned:
+            raise RelocationError(f"build paths remain in {path}")
+        path.write_text(cleaned)
+        changed.append(path)
+    return changed
+
+
 def clean_sysconfig(
     staged_install: Path,
     private_prefix: Path,
@@ -472,6 +517,8 @@ def clean_sysconfig(
                 f"installed Makefile still contains builder paths in {makefile}: "
                 + ", ".join(leaked)
             )
+    changed.extend(_relocate_pkg_config(Path(staged_install), configure_prefix))
+    changed.extend(_relocate_build_details(Path(staged_install), configure_prefix))
     changed.extend(_fix_python_config_scripts(Path(staged_install)))
     return changed
 

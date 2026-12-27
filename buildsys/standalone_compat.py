@@ -493,6 +493,19 @@ def inside(path):
 paths = sysconfig.get_paths()
 rooted = all(inside(value) for value in paths.values())
 rooted = rooted and all(inside(value) for value in values.values())
+stdlib = sysconfig.get_path("stdlib")
+with open(os.path.join(stdlib, "build-details.json")) as stream:
+    details = json.load(stream)
+base = os.path.join(stdlib, details["base_prefix"])
+build_details = [os.path.join(base, path) for path in (
+    details["base_interpreter"], details["libpython"]["dynamic"],
+    details["c_api"]["headers"], details["c_api"]["pkgconfig_path"],
+)]
+pkgconfig = os.path.join(root, "lib", "pkgconfig")
+rooted = rooted and all(os.path.exists(path) and inside(path) for path in build_details)
+for name in ("python3.pc", "python3-embed.pc"):
+    with open(os.path.join(pkgconfig, name)) as stream:
+        rooted = rooted and "prefix=${pcfiledir}/../..\n" in stream.readlines()
 print(json.dumps({
     "prefix": sys.prefix,
     "version": sys.version.split()[0],

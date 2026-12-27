@@ -1,6 +1,8 @@
 """Structured post-install relocation edits: rpaths and sysconfigdata."""
 from __future__ import annotations
 
+import json
+import os
 import runpy
 import shlex
 import shutil
@@ -14,6 +16,7 @@ from unittest.mock import patch
 
 from buildsys.product import PRODUCT
 from buildsys.relocate import (
+    RelocationError,
     _fix_python_config_scripts,
     clean_sysconfig,
     find_elfs,
@@ -201,6 +204,71 @@ class CleanSysconfigTests(unittest.TestCase):
                 self.assertIn("import shlex", script.read_text())
                 self.assertIn("print(shlex.join(flags))", script.read_text())
                 self.assertIn("print(shlex.join(libs))", script.read_text())
+
+    def test_pkg_config_and_build_details_follow_moved_tree(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            staged = Path(tmp) / "staged"
+            stdlib = staged / PRODUCT.stdlib_relative_path
+            stdlib.mkdir(parents=True)
+            (stdlib / "_sysconfigdata__test.py").write_text(
+                "build_time_vars = {'prefix': '/install'}\n"
+            )
+            pkgconfig = staged / "lib" / "pkgconfig"
+            pkgconfig.mkdir()
+            stem = f"python-{PRODUCT.major_minor}"
+            (pkgconfig / f"{stem}.pc").write_text(
+                "prefix=/install\nexec_prefix=${prefix}\nlibdir=${exec_prefix}/lib\n"
+                "includedir=${prefix}/include\n\nName: Python\nDescription: Test\n"
+                f"Version: {PRODUCT.major_minor}\nLibs: -L${{libdir}}\n"
+                f"Cflags: -I${{includedir}}/python{PRODUCT.major_minor}\n"
+            )
+            (pkgconfig / "python3.pc").symlink_to(f"{stem}.pc")
+            headers = PRODUCT.include_relative_path.as_posix()
+            (stdlib / "build-details.json").write_text(json.dumps({
+                "base_prefix": "/install",
+                "base_interpreter": f"/install/bin/{PRODUCT.interpreter_name}",
+                "libpython": {"dynamic": "/install/lib/libpython3.so", "link_extensions": False},
+                "c_api": {"headers": f"/install/{headers}", "pkgconfig_path": "/install/lib/pkgconfig"},
+            }))
+
+            clean_sysconfig(staged, Path("/work/build/prefix"))
+            moved = Path(tmp) / "moved python"
+            staged.rename(moved)
+
+            self.assertIn(
+                "prefix=${pcfiledir}/../..\n", (moved / "lib/pkgconfig/python3.pc").read_text()
+            )
+            stdlib = PRODUCT.stdlib(moved)
+            details = json.loads((stdlib / "build-details.json").read_text())
+            base = (stdlib / details["base_prefix"]).resolve()
+            self.assertEqual(base, moved.resolve())
+            self.assertEqual(details["base_interpreter"], f"bin/{PRODUCT.interpreter_name}")
+            self.assertEqual(details["libpython"], {"dynamic": "lib/libpython3.so", "link_extensions": False})
+            self.assertEqual(details["c_api"], {"headers": headers, "pkgconfig_path": "lib/pkgconfig"})
+            if shutil.which("pkg-config") is None:
+                return
+            flags = shlex.split(subprocess.run(
+                ["pkg-config", "--cflags", "--libs", "python3"],
+                env={"PATH": os.environ["PATH"], "PKG_CONFIG_LIBDIR": str(moved / "lib/pkgconfig")},
+                capture_output=True, text=True, check=True,
+            ).stdout)
+            self.assertEqual(
+                [flag[:2] + str(Path(flag[2:]).resolve()) for flag in flags],
+                [f"-I{moved.resolve() / headers}", f"-L{moved.resolve() / 'lib'}"],
+            )
+
+    def test_unknown_pkg_config_prefix_stops_the_build(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stdlib = Path(tmp) / PRODUCT.stdlib_relative_path
+            stdlib.mkdir(parents=True)
+            (stdlib / "_sysconfigdata__test.py").write_text(
+                "build_time_vars = {'prefix': '/install'}\n"
+            )
+            pkgconfig = Path(tmp) / "lib" / "pkgconfig"
+            pkgconfig.mkdir()
+            (pkgconfig / "python-3.pc").write_text("prefix=/elsewhere\n")
+            with self.assertRaisesRegex(RelocationError, "python-3.pc"):
+                clean_sysconfig(Path(tmp), Path("/work/build/prefix"))
 
     def test_linux_shell_config_quotes_paths_with_spaces(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
