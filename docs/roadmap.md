@@ -4,6 +4,8 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+**`main` can't make a Linux build since `e97c88c8` (2026-12-25).** The repair waits on `fix/patches-apply` and goes first: see the [handoff](#handoff-2026-12-27-everyday-faults-of-the-packaged-python-owner-direction-stopped).
+
 **Owner decision, 2026-12-16: maintenance and named consumer demand only.** Keep the supported CPython distribution usable and security-current while first-party Python workloads migrate to XSH. No speculative CPython internals, JIT, Serc, alternative native extension loader or broad dependency replacement work. OpenSSL replacement using shared fleet crypto is explicitly authorized and remains eligible under the existing SSL/API compatibility and release gates; it does not reopen the JIT or loader research. Shared library improvements require a named consumer and bounded qualification; preserve all existing extension, embedding and compatibility checks.
 
 - **Static musl conversion parked by owner decision, 2026-12-16.** Retain the existing native extension and embedding contract using the narrow musl-dynamic product exception. Existing release gates require reviewed executable exception handling before new promotion; do not invent a replacement loader. Historical compatibility baseline follows. The current
@@ -37,6 +39,28 @@ This is a resumption record, not an executable queue during the pause.
 - J-ARRAY-1: parked until a J slot clears; the frame-representation project remains paused.
 - `integ/od22-reconcile` (`44de748a`) is historical and an ancestor of main. Any explicitly resumed worker must first consume the latest owner steering on `main`.
 - Saved next slice, only after explicit owner resumption: write the one preregistered C-LOC-1 correction plan (matched musl builds, corrected pyc/source/repeated-source probe, predictions and decision rule) before any build; then qualify the prepared candidates on a qualified host.
+
+### Handoff, 2026-12-27: everyday faults of the packaged Python (owner direction: stopped)
+
+The owner stopped the agent-run repair work, and nothing is running. This was maintenance of the supported product; OD26 stands, and no research code was touched.
+
+**`main` can't make a Linux build since `e97c88c8` (25 December).** `patches/cpython/0007-owned-tool-help.patch` lost the newline of its last line, and the pinned `patch` 2.8.1 refuses it. Whether a Mac build stops too was not tried. Merge this first, on its own:
+
+1. `fix/patches-apply` `d7c2a2e891902ee863e46cda67ef9c11709ba773`: repairs the patch, and adds a test that every patch is complete. **Not read by a second agent yet.**
+
+The rest builds on itself, so take it in this order. A merge publishes nothing; releases are started by hand.
+
+2. `fix/everyday-1` `ca41f10359f1cdb95c1c0918c264bd937dec5909`, read: pip and requests work over HTTPS (every address failed before), large uploads and downloads over TLS arrive whole, closing a connection ends as with OpenSSL, and pkg-config no longer names a folder of the build machine.
+3. `perf/tls-calls` `580cd7213bd33d5c17877ffdac00f1a6df955145`, read: TLS sends are about twice as fast and receives about four times. One thread can read while another writes; that broke connections before. It stays far slower than OpenSSL (16 KB received in 97 µs against 4). A direct C entry for these calls was planned and not started.
+4. `fix/everyday-2` `46e691a2eaa893c857102d49f781177e3e77ec09`, **not read by a second agent yet**: holds step 1 again, and makes `curses` find the system's terminal descriptions and `ctypes.util.find_library()` find libraries on musl.
+
+"Read" means that another agent read the change and ran nothing.
+
+Tested on x86_64 Linux: the controller tests, CPython's own TLS, network, `ctypes`, `curses` and `readline` tests inside the published Python with the changed parts put in, a simplified full build with GCC, and about 50 widely used packages. **Not tested: macOS, aarch64, and a full archive through the repo's own builder with its qualification.** Do that before any release.
+
+Left alone: `curses.panel` does nothing in the published build, because `_curses` and `_curses_panel` each hold their own copy of ncurses. A repair changes how the package is linked.
+
+Open choice for the owner: merge these four, only the first, or none for now. A release is a separate choice.
 
 ## Sequence
 
