@@ -1,0 +1,86 @@
+--- a/Lib/ctypes/util.py
++++ b/Lib/ctypes/util.py
+@@ -436,7 +436,41 @@
+                 pass  # result will be None
+             return result
+ 
++        def _find_musl(name):
++            # musl has no ldconfig cache, so look where its loader looks.
++            if name in {'c', 'pthread', 'rt', 'm', 'dl', 'util', 'xnet'}:
++                return f'lib{name}.so'  # The loader takes these for musl itself.
++            arch = sys.implementation._multiarch.partition('-')[0]
++            try:
++                with open(f'/etc/ld-musl-{arch}.path', encoding='utf-8') as f:
++                    path = f.read().replace('\n', ':')
++            except OSError:
++                path = '/lib:/usr/local/lib:/usr/lib'
++            path = os.environ.get('LD_LIBRARY_PATH', '') + ':' + path
++            soname = re.compile(rf'lib{re.escape(name)}\.so((?:\.\d+)*)')
++            for directory in filter(None, path.split(':')):
++                try:
++                    matches = map(soname.fullmatch, os.listdir(directory))
++                    found = {
++                        tuple(map(int, match[1].split('.')[1:])): match[0]
++                        for match in matches
++                        if match and _is_elf(os.path.join(directory, match[0]))
++                    }
++                except OSError:
++                    continue
++                if found:
++                    # Of libx.so.1, libx.so.2 and libx.so.2.1 the second is
++                    # the name that programs are linked against.
++                    newest = max(found)
++                    for length in range(1, len(newest)):
++                        if newest[:length] in found:
++                            return found[newest[:length]]
++                    return found[newest]
++            return None
++
+         def find_library(name):
++            if getattr(sys.implementation, '_multiarch', '').endswith('-musl'):
++                return _find_musl(name)
+             # See issue #9998
+             return _findSoname_ldconfig(name) or \
+                    _get_soname(_findLib_gcc(name)) or _get_soname(_findLib_ld(name))
+--- a/Lib/test/test_ctypes/test_find.py
++++ b/Lib/test/test_ctypes/test_find.py
+@@ -146,6 +146,39 @@
+         self.assertIsNone(find_library("libc"))
+ 
+ 
++@unittest.skipUnless(
++    getattr(sys.implementation, '_multiarch', '').endswith('-linux-musl'),
++    'Test only valid for musl')
++class FindLibraryMusl(unittest.TestCase):
++    def find(self, name, *files):
++        with os_helper.temp_dir() as directory, \
++             os_helper.EnvironmentVarGuard() as env:
++            for file in files:
++                with open(os.path.join(directory, file), 'wb') as f:
++                    f.write(b'GROUP' if file.endswith('.so') else b'\x7fELF')
++            env.set('LD_LIBRARY_PATH', f'/nonexistent:{directory}')
++            return find_library(name)
++
++    def test_musl_itself(self):
++        for name in 'c', 'm', 'pthread', 'dl':
++            with self.subTest(name=name):
++                self.assertEqual(find_library(name), f'lib{name}.so')
++                CDLL(find_library(name))
++
++    @thread_unsafe('uses setenv')
++    def test_newest_soname(self):
++        self.assertEqual(
++            self.find('dummy', 'libdummy.so', 'libdummy.so.2', 'libdummy.so.10',
++                      'libdummy.so.10.1.0', 'libdummy-1.so.11', 'libdummy.so.12a'),
++            'libdummy.so.10')
++        self.assertEqual(self.find('dummy-1.0', 'libdummy-1.0.so.0.4'),
++                         'libdummy-1.0.so.0.4')
++
++    @thread_unsafe('uses setenv')
++    def test_linker_script_is_no_library(self):
++        self.assertIsNone(self.find('dummy', 'libdummy.so'))
++
++
+ @unittest.skipUnless(sys.platform == 'android', 'Test only valid for Android')
+ class FindLibraryAndroid(unittest.TestCase):
+     def test_find(self):
