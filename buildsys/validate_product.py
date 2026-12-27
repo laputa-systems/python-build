@@ -46,12 +46,13 @@ REQUIRED_MODULES = (
     "select", "fcntl", "termios", "resource", "mmap", "signal", "locale",
 )
 
-# Absent by scope decision, not by accident. `_gdbm` is absent because the
-# dbm backend is the platform's ndbm and no gdbm is built.
 # Names in `sys.stdlib_module_names` that belong to Windows only.
 WINDOWS_MODULES = (
     "_overlapped", "_winapi", "_wmi", "msvcrt", "nt", "winreg", "winsound",
 )
+
+# Absent by scope decision, not by accident. `_gdbm` is absent because the
+# dbm backend is the platform's ndbm and no gdbm is built.
 EXCLUDED_MODULES = (
     # packaging, by the 2026-09-18 scope decision
     "pip", "ensurepip", "venv",
