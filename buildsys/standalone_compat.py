@@ -351,18 +351,12 @@ _CURSES_TTY_PROBE = (
 
 
 def _isolated_environment(target: Target) -> dict[str, str]:
-    environment = {
+    # No TERMINFO_DIRS: the product has to find the terminal descriptions
+    # of the system by itself, as it does for a user.
+    return {
         "TARGET_TRIPLE": target.triple,
         "TERM": "xterm",
     }
-    terminfo = [
-        path
-        for path in ("/etc/terminfo", "/lib/terminfo", "/usr/share/terminfo")
-        if Path(path).is_dir()
-    ]
-    if terminfo:
-        environment["TERMINFO_DIRS"] = ":".join(terminfo)
-    return environment
 
 
 def testcapi_modules_pre_prune(python: Path, install: Path) -> dict:

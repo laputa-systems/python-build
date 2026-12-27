@@ -49,8 +49,19 @@ def configure_args(name: str, prefix: Path | None = None, target: Target | None 
         return ("--disable-shared", "--enable-static")
     if name == "zlib":
         return ("--static",)
-    if name in {"xz", "ncurses", "libffi", "sqlite"}:
+    if name in {"xz", "libffi", "sqlite"}:
         return ("--disable-shared", "--enable-static")
+    if name == "ncurses":
+        # By default ncurses looks for terminal descriptions only below its
+        # own prefix, which exists nowhere but on the build machine. These are
+        # the places that Linux distributions use.
+        return (
+            "--disable-shared",
+            "--enable-static",
+            "--with-default-terminfo-dir=/usr/share/terminfo",
+            "--with-terminfo-dirs=/etc/terminfo:/lib/terminfo:/usr/share/terminfo",
+            "--disable-db-install",
+        )
     if name == "bdb":
         # CPython's _dbm module (with --with-dbmliborder=bdb:...) links
         # dbm_open(), which db.h redefines to __db_ndbm_open() only when

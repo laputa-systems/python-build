@@ -110,6 +110,21 @@ class RecipeTests(unittest.TestCase):
             with self.assertRaises(driver["BuildError"]):
                 driver["configure_args"](name, Path("/private"))
 
+    def test_ncurses_looks_where_the_system_keeps_terminal_descriptions(self):
+        import runpy
+
+        from buildsys.targets import TARGETS
+
+        driver = runpy.run_path(str(Path(__file__).resolve().parents[1] / "build/deps.py"))
+        arguments = driver["configure_args"](
+            "ncurses", Path("/private"), TARGETS["x86_64-unknown-linux-musl"]
+        )
+        self.assertIn(
+            "--with-terminfo-dirs=/etc/terminfo:/lib/terminfo:/usr/share/terminfo", arguments
+        )
+        # Its database would otherwise be installed there, on the build machine.
+        self.assertIn("--disable-db-install", arguments)
+
     def test_openssl_uses_perl_configure_and_install_sw(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

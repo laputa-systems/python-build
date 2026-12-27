@@ -37,12 +37,10 @@ class CompatibilityStatusTests(unittest.TestCase):
         }):
             environment = _isolated_environment(TARGETS["aarch64-apple-darwin"])
 
-        self.assertEqual(environment["TARGET_TRIPLE"], "aarch64-apple-darwin")
-        self.assertEqual(environment["TERM"], "xterm")
-        self.assertNotIn("PYTHONPATH", environment)
-        self.assertNotIn("SSL_CERT_FILE", environment)
-        self.assertNotIn("DYLD_LIBRARY_PATH", environment)
-        self.assertNotIn("HOMEBREW_PREFIX", environment)
+        # TERMINFO_DIRS would hide a product that finds no terminal descriptions.
+        self.assertEqual(
+            environment, {"TARGET_TRIPLE": "aarch64-apple-darwin", "TERM": "xterm"}
+        )
 
     def test_stale_interpreter_path_fails(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
