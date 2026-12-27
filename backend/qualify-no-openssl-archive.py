@@ -1364,7 +1364,7 @@ def run_archive_contracts(
     transfer_runs = re.findall(r"^Ran ([0-9]+) tests in ", transfer_output, re.MULTILINE)
     transfer_ok = (
         transfer_process.get("returncode") == 0
-        and transfer_runs == ["10"]
+        and transfer_runs == ["13"]
         and re.search(r"^OK$", transfer_output, re.MULTILINE) is not None
     )
     symbol_audit = audit_openssl_symbols(extracted, target)

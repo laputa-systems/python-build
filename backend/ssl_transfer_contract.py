@@ -77,6 +77,23 @@ def read_available(side, size):
         data += chunk
 
 
+def connected_sockets(case, version=None):
+    server_context, client_context = contexts(version)
+    left, right = socket.socketpair()
+    left.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+    accepted = []
+    thread = threading.Thread(
+        target=lambda: accepted.append(server_context.wrap_socket(left, server_side=True))
+    )
+    thread.start()
+    client = client_context.wrap_socket(right, server_hostname="localhost")
+    thread.join(30)
+    server = accepted.pop()
+    case.addCleanup(client.close)
+    case.addCleanup(server.close)
+    return client, server
+
+
 class SSLTransferContract(unittest.TestCase):
     def test_small_reads_drain_large_arrivals(self):
         for version in VERSIONS:
@@ -108,6 +125,75 @@ class SSLTransferContract(unittest.TestCase):
                     pair.server.unwrap()
                 pair.move()
                 self.assertEqual(read_available(pair.client, 262144), (data, True))
+
+    def test_data_before_an_abrupt_end_is_never_lost(self):
+        for version in VERSIONS:
+            for size in (1000, 65536):
+                with self.subTest(version=version, size=size, transport="bio"):
+                    pair = Pair(version)
+                    data = b"d" * 300000
+                    write_all(pair.server, data)
+                    pair.move()
+                    pair.to_client.write_eof()
+                    received = bytearray()
+                    with self.assertRaises(ssl.SSLEOFError):
+                        while True:
+                            received += pair.client.read(size)
+                    self.assertEqual(received, data)
+                with self.subTest(version=version, size=size, transport="socket"):
+                    client, server = connected_sockets(self, version)
+                    data = b"d" * 100000
+                    server.sendall(data)
+                    socket.socket.shutdown(server, socket.SHUT_WR)
+                    received = bytearray()
+                    while chunk := client.recv(size):
+                        received += chunk
+                    self.assertEqual(received, data)
+
+    def test_unwrap_with_unread_data_fails_at_once(self):
+        for version in VERSIONS:
+            for length in (10, 20000, 100000):
+                for closed in (False, True):
+                    with self.subTest(version=version, length=length, closed=closed):
+                        pair = Pair(version)
+                        data = b"u" * length
+                        write_all(pair.server, data)
+                        if closed:
+                            with self.assertRaises(ssl.SSLWantReadError):
+                                pair.server.unwrap()
+                        pair.move()
+                        with self.assertRaises(ssl.SSLError) as caught:
+                            pair.client.unwrap()
+                        self.assertEqual(
+                            caught.exception.reason, "APPLICATION_DATA_AFTER_CLOSE_NOTIFY"
+                        )
+                        # OpenSSL gives the data up; what is given must be whole.
+                        received = bytearray()
+                        with contextlib.suppress(ssl.SSLError):
+                            while chunk := pair.client.read(1000):
+                                received += chunk
+                        self.assertIn(received, (b"", data))
+
+    def test_socket_unwrap_neither_waits_nor_repeats(self):
+        for version in VERSIONS:
+            for timeout in (None, 5, 0):
+                with self.subTest(version=version, timeout=timeout, unread=True):
+                    client, server = connected_sockets(self, version)
+                    server.sendall(b"u" * 100000)
+                    client.settimeout(timeout)
+                    with self.assertRaises(ssl.SSLError) as caught:
+                        client.unwrap()
+                    self.assertEqual(
+                        caught.exception.reason, "APPLICATION_DATA_AFTER_CLOSE_NOTIFY"
+                    )
+                with self.subTest(version=version, timeout=timeout, unread=False):
+                    client, server = connected_sockets(self, version)
+                    server.setblocking(False)
+                    with self.assertRaises(ssl.SSLWantReadError):
+                        server.unwrap()
+                    client.settimeout(timeout)
+                    client.unwrap().sendall(b"plain")
+                    self.assertEqual(server.unwrap().recv(5), b"plain")
 
     def test_bio_write_takes_all_data(self):
         data = b"w" * 300000
@@ -142,18 +228,11 @@ class SSLTransferContract(unittest.TestCase):
             thread.join(30)
         self.assertEqual(sum(map(len, received)), 2 * len(data))
 
-        left, right = socket.socketpair()
-        with left, right:
-            thread = threading.Thread(
-                target=lambda: received.append(server_context.wrap_socket(left, server_side=True))
-            )
-            thread.start()
-            with client_context.wrap_socket(right, server_hostname="localhost") as client:
-                thread.join(30)
-                client.setblocking(False)
-                with received.pop(), self.assertRaises(ssl.SSLWantWriteError):
-                    while True:
-                        self.assertGreater(client.send(data), 0)
+        client, _ = connected_sockets(self)
+        client.setblocking(False)
+        with self.assertRaises(ssl.SSLWantWriteError):
+            while True:
+                self.assertGreater(client.send(data), 0)
 
     def test_handshake_can_be_told_to_block(self):
         server_context, client_context = contexts()
