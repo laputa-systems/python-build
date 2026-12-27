@@ -248,6 +248,18 @@ The factory contract launches child interpreters normally and with `-E` and
 `-I`. The protocol-mode contract checks both BIO and socket roles, deferred
 unconnected wrapping, and immediate cleanup of transferred descriptors.
 
+Check that data survives whole in both directions, and the settings that pip,
+requests, and urllib3 use on every connection:
+
+```sh
+<candidate-prefix>/bin/python3.15 -I -B \
+    backend/ssl_transfer_contract.py <cpython-test-certdata>
+```
+
+The contract covers large and small reads and writes over memory BIOs and
+sockets, data that arrives with the handshake or just before a close,
+`do_handshake(block)`, and `OP_NO_TICKET` with session resumption.
+
 After the full regression suite finishes, package and validate a private copy.
 Pass the reference interpreter and the same CPython certificate directory.
 Pass the complete pre-prune regression report, including its modern TLS case

@@ -419,7 +419,7 @@ diff --git a/rust/src/cert.rs b/rust/src/cert.rs
 diff --git a/rust/src/config.rs b/rust/src/config.rs
 --- a/rust/src/config.rs
 +++ b/rust/src/config.rs
-@@ -1,18 +1,23 @@
+@@ -1,18 +1,26 @@
  use pyo3::prelude::*;
  use rustls::client::EchMode;
  #[cfg(not(target_os = "wasi"))]
@@ -438,7 +438,10 @@ diff --git a/rust/src/config.rs b/rust/src/config.rs
 +use rustls::sign::{CertifiedKey, SigningKey, SingleCertAndKey};
 +use rustls::{ClientConfig, NamedGroup, ServerConfig, SignatureScheme, SupportedCipherSuite};
 +use rustls::server::{ClientHello, ResolvesServerCert};
-+use rustls::{client::Resumption, server::ServerSessionMemoryCache};
++use rustls::{
++    client::{Resumption, Tls12Resumption},
++    server::ServerSessionMemoryCache,
++};
 +use rustls::{client::ClientSessionStore, server::{ProducesTickets, StoresServerSessions}};
 +use std::collections::{HashMap, VecDeque};
 +use std::fmt;
@@ -451,7 +454,7 @@ diff --git a/rust/src/config.rs b/rust/src/config.rs
  
  /// Custom KeyLog implementation that writes to a specific file path,
  /// matching stdlib ssl's `SSLContext.keylog_filename` behavior.
-@@ -20,30 +25,56 @@
+@@ -20,30 +28,56 @@
  /// this writes to whatever path the user set via `ctx.keylog_filename`.
  #[derive(Debug)]
  struct KeyLogToFile {
@@ -520,7 +523,7 @@ diff --git a/rust/src/config.rs b/rust/src/config.rs
      }
  }
  
-@@ -53,16 +84,16 @@
+@@ -53,16 +87,16 @@
  /// This differs from rustls's default (AES-256 first).
  static PREFERRED_CIPHER_SUITES: &[SupportedCipherSuite] = &[
      // TLS 1.3 suites: 128 before 256
@@ -546,7 +549,7 @@ diff --git a/rust/src/config.rs b/rust/src/config.rs
  ];
  
  /// Preferred key exchange group order.
-@@ -71,177 +102,618 @@
+@@ -71,177 +105,620 @@
  /// NIST curves.  Placing MLKEM first also means rustls will include a
  /// key share for it in the initial ClientHello.
  #[cfg(not(target_os = "wasi"))]
@@ -1085,6 +1088,7 @@ diff --git a/rust/src/config.rs b/rust/src/config.rs
 -    root_cert_count: usize,
 -    /// Store raw DER of loaded root certs for get_ca_certs()
 +    cipher_server_preference: bool,
++    session_tickets: bool,
 +    num_tickets: i64,
 +    keylog: Option<Arc<KeyLogToFile>>,
 +
@@ -1132,6 +1136,7 @@ diff --git a/rust/src/config.rs b/rust/src/config.rs
 -            server_key: None,
 -            root_cert_count: 0,
 +            cipher_server_preference: false,
++            session_tickets: true,
 +            num_tickets: 2,
 +            keylog: None,
 +            server_certificates: Vec::new(),
@@ -1286,7 +1291,7 @@ diff --git a/rust/src/config.rs b/rust/src/config.rs
          Ok(())
      }
  
-@@ -258,14 +730,12 @@
+@@ -258,14 +735,12 @@
      ) -> PyResult<()> {
          let result = py.detach(
              || -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), String> {
@@ -1307,7 +1312,7 @@ diff --git a/rust/src/config.rs b/rust/src/config.rs
                  Ok((certs, key))
              },
          );
-@@ -273,6 +743,7 @@
+@@ -273,6 +748,7 @@
              Ok((certs, key)) => {
                  self.client_cert_chain = Some(certs);
                  self.client_key = Some(key);
@@ -1315,7 +1320,7 @@ diff --git a/rust/src/config.rs b/rust/src/config.rs
                  Ok(())
              }
              Err(msg) => Err(raise_ssl_error(py, &format!("[SSL] PEM lib ({})", msg))),
-@@ -291,22 +762,20 @@
+@@ -291,22 +767,20 @@
          password: Option<&[u8]>,
      ) -> PyResult<()> {
          let result = py.detach(
@@ -1349,7 +1354,7 @@ diff --git a/rust/src/config.rs b/rust/src/config.rs
                  Ok(())
              }
              Err(msg) => Err(raise_ssl_error(py, &format!("[SSL] PEM lib ({})", msg))),
-@@ -316,45 +785,179 @@
+@@ -316,45 +790,186 @@
      /// Set ALPN protocol list.
      fn set_alpn(&mut self, protocols: Vec<Vec<u8>>) {
          self.alpn_protocols = protocols;
@@ -1368,6 +1373,13 @@ diff --git a/rust/src/config.rs b/rust/src/config.rs
 +
 +    fn set_cipher_server_preference(&mut self, enabled: bool) {
 +        self.cipher_server_preference = enabled;
++        self.invalidate_config();
++    }
++
++    /// OP_NO_TICKET: a client offers TLS 1.2 session IDs only; a server keeps
++    /// session state itself, so its TLS 1.3 tickets are only references to it.
++    fn set_session_tickets(&mut self, enabled: bool) {
++        self.session_tickets = enabled;
 +        self.invalidate_config();
      }
  
@@ -1536,7 +1548,7 @@ diff --git a/rust/src/config.rs b/rust/src/config.rs
      }
  
      /// Check if ECH is configured.
-@@ -367,87 +970,353 @@
+@@ -367,87 +982,354 @@
      /// per-connection clone without mutating the shared (cached) context.
      /// GIL is released during the deep copy of root store, keys, and certs.
      fn clone_builder(&self, py: Python<'_>) -> RustlsConfigBuilder {
@@ -1809,6 +1821,7 @@ diff --git a/rust/src/config.rs b/rust/src/config.rs
 -            server_key: server_key.as_ref().map(|k| k.clone_key()),
 -            root_cert_count: self.root_cert_count,
 +            cipher_server_preference,
++            session_tickets: self.session_tickets,
 +            num_tickets,
 +            keylog: keylog.clone(),
 +            server_certificates: server_certificates
@@ -1951,7 +1964,7 @@ diff --git a/rust/src/config.rs b/rust/src/config.rs
          let mut versions = Vec::new();
          let min = self.min_version.unwrap_or(TLS_V1_2);
          let max = self.max_version.unwrap_or(TLS_V1_3);
-@@ -459,88 +1328,87 @@
+@@ -459,88 +1341,87 @@
              versions.push(&rustls::version::TLS13);
          }
          if versions.is_empty() {
@@ -2118,7 +2131,7 @@ diff --git a/rust/src/config.rs b/rust/src/config.rs
      }
  
      #[cfg(target_os = "wasi")]
-@@ -555,47 +1423,20 @@
+@@ -555,47 +1436,20 @@
      /// Returns Result<ClientConfig, String> so errors can be converted to
      /// Python exceptions after re-acquiring the GIL.
      fn build_client_config_inner(&self) -> Result<ClientConfig, String> {
@@ -2171,7 +2184,7 @@ diff --git a/rust/src/config.rs b/rust/src/config.rs
          macro_rules! apply_versions_or_ech {
              ($provider:expr) => {
                  if let Some(mode) = ech_mode.clone() {
-@@ -610,402 +1451,215 @@
+@@ -610,402 +1464,222 @@
              };
          }
  
@@ -2280,6 +2293,11 @@ diff --git a/rust/src/config.rs b/rust/src/config.rs
          config.enable_sni = self.sni_enabled;
 +        let session_store: Arc<dyn ClientSessionStore> = self.client_sessions.clone();
 +        config.resumption = Resumption::store(session_store);
++        if !self.session_tickets {
++            config.resumption = config
++                .resumption
++                .tls12_resumption(Tls12Resumption::SessionIdOnly);
++        }
  
          Ok(config)
      }
@@ -2372,7 +2390,9 @@ diff --git a/rust/src/config.rs b/rust/src/config.rs
 +        config.send_tls13_tickets = self.num_tickets as usize;
 +        config.session_storage = Arc::clone(&self.server_sessions);
 +        config.ignore_client_order = self.cipher_server_preference;
-+        config.ticketer = self.get_or_create_server_ticketer()?;
++        if self.session_tickets {
++            config.ticketer = self.get_or_create_server_ticketer()?;
++        }
 +
 +        if !selected_context.alpn_protocols.is_empty() {
 +            config.alpn_protocols = selected_context.alpn_protocols.clone();
@@ -3888,7 +3908,7 @@ diff --git a/rust/src/native.rs b/rust/src/native.rs
 new file mode 100644
 --- /dev/null
 +++ b/rust/src/native.rs
-@@ -0,0 +1,855 @@
+@@ -0,0 +1,858 @@
 +use super::*;
 +use std::io::{Cursor, Read};
 +use std::sync::atomic::{AtomicU64, Ordering};
@@ -4243,6 +4263,7 @@ new file mode 100644
 +        "set_hostname_checks_common_name" => { builder.set_hostname_checks_common_name(argument(arguments, 0)?.boolean()?); return Ok(Value::None); }
 +        "set_sni_enabled" => { builder.set_sni_enabled(argument(arguments, 0)?.boolean()?); return Ok(Value::None); }
 +        "set_cipher_server_preference" => { builder.set_cipher_server_preference(argument(arguments, 0)?.boolean()?); return Ok(Value::None); }
++        "set_session_tickets" => { builder.set_session_tickets(argument(arguments, 0)?.boolean()?); return Ok(Value::None); }
 +        "set_alpn" => { builder.set_alpn(argument(arguments, 0)?.items()?.iter().map(|value| value.bytes().map(Vec::from)).collect::<Result<_, _>>()?); return Ok(Value::None); }
 +        "set_cipher_suites" | "set_tls13_cipher_suites" => {
 +            let suites = argument(arguments, 0)?.items()?.iter().map(|value| value.text().map(str::to_owned)).collect::<Result<_, _>>()?;
@@ -4573,6 +4594,8 @@ new file mode 100644
 +fn connection_call(connection: &mut NativeConnection, method: &str, arguments: &[Value]) -> Result<Value, NativeError> {
 +    match method {
 +        "read_tls" => {
++            // rustls refuses ciphertext while its plaintext buffer is full.
++            if connection.pending > 0 { return Ok(Value::Int(0)); }
 +            let data = argument(arguments, 0)?.bytes()?;
 +            let count = connection.conn.read_tls(&mut Cursor::new(data))?;
 +            if count > 0 && !connection.started {
@@ -7418,7 +7441,7 @@ diff --git a/src/rtls/_constants.py b/src/rtls/_constants.py
 diff --git a/src/rtls/_context.py b/src/rtls/_context.py
 --- a/src/rtls/_context.py
 +++ b/src/rtls/_context.py
-@@ -1,31 +1,89 @@
+@@ -1,31 +1,95 @@
  from __future__ import annotations
  
 +import operator
@@ -7445,7 +7468,9 @@ diff --git a/src/rtls/_context.py b/src/rtls/_context.py
 -    OP_ALL,
 +    DEFAULT_OPTIONS,
 +    OP_CIPHER_SERVER_PREFERENCE,
++    OP_NO_RENEGOTIATION,
 +    OP_NO_SSLv3,
++    OP_NO_TICKET,
 +    OP_NO_TLSv1,
 +    OP_NO_TLSv1_1,
 +    OP_NO_TLSv1_2,
@@ -7497,8 +7522,12 @@ diff --git a/src/rtls/_context.py b/src/rtls/_context.py
 +    "X25519": "x25519",
 +}
 +
++# Rustls never renegotiates, so OP_NO_RENEGOTIATION always holds.
 +_SUPPORTED_OPTION_CHANGES = int(
-+    OP_CIPHER_SERVER_PREFERENCE | _VERSION_OPTION_CHANGES
++    OP_CIPHER_SERVER_PREFERENCE
++    | OP_NO_RENEGOTIATION
++    | OP_NO_TICKET
++    | _VERSION_OPTION_CHANGES
 +)
 +_PROTOCOL_NAMES = {
 +    int(PROTOCOL_TLS): "PROTOCOL_TLS",
@@ -7514,7 +7543,7 @@ diff --git a/src/rtls/_context.py b/src/rtls/_context.py
  
  
  class TLSContext(_stdlib_ssl.SSLContext):
-@@ -43,41 +101,54 @@
+@@ -43,41 +107,54 @@
      def __new__(
          cls, protocol: int = PROTOCOL_TLS, *args: Any, **kwargs: Any
      ) -> TLSContext:
@@ -7587,7 +7616,7 @@ diff --git a/src/rtls/_context.py b/src/rtls/_context.py
          if protocol == PROTOCOL_TLS_CLIENT:
              self._verify_mode = CERT_REQUIRED
              self._check_hostname = True
-@@ -87,6 +158,12 @@
+@@ -87,6 +164,12 @@
              self._verify_mode = CERT_NONE
              self._check_hostname = False
  
@@ -7600,7 +7629,7 @@ diff --git a/src/rtls/_context.py b/src/rtls/_context.py
      def _get_builder(self) -> Any:
          """Return the RustlsConfigBuilder (used by TLSObject/TLSSocket)."""
          return self._builder
-@@ -98,9 +175,19 @@
+@@ -98,9 +181,19 @@
          do_handshake_on_connect: bool = True,
          suppress_ragged_eofs: bool = True,
          server_hostname: str | None = None,
@@ -7621,7 +7650,7 @@ diff --git a/src/rtls/_context.py b/src/rtls/_context.py
  
          if not server_side and self._check_hostname and not server_hostname:
              raise ValueError("check_hostname requires server_hostname")
-@@ -108,7 +195,7 @@
+@@ -108,7 +201,7 @@
          socket_type = (
              TLSStreamSocket
              if sys.platform == "wasi" or not isinstance(sock, socket.socket)
@@ -7630,7 +7659,7 @@ diff --git a/src/rtls/_context.py b/src/rtls/_context.py
          )
          return socket_type(
              sock=sock,
-@@ -117,6 +204,7 @@
+@@ -117,6 +210,7 @@
              server_hostname=server_hostname,
              do_handshake_on_connect=do_handshake_on_connect,
              suppress_ragged_eofs=suppress_ragged_eofs,
@@ -7638,7 +7667,7 @@ diff --git a/src/rtls/_context.py b/src/rtls/_context.py
          )
  
      def wrap_bio(  # type: ignore[override]
-@@ -125,153 +213,187 @@
+@@ -125,153 +219,187 @@
          outgoing: MemoryBIO,
          server_side: bool = False,
          server_hostname: str | None = None,
@@ -7932,7 +7961,7 @@ diff --git a/src/rtls/_context.py b/src/rtls/_context.py
  
      def set_alpn_protocols(self, protocols: list[str]) -> None:  # type: ignore[override]
          """Set ALPN protocols for negotiation."""
-@@ -292,14 +414,15 @@
+@@ -292,14 +420,15 @@
  
      @verify_mode.setter
      def verify_mode(self, value: int) -> None:
@@ -7956,7 +7985,7 @@ diff --git a/src/rtls/_context.py b/src/rtls/_context.py
  
      @property
      def check_hostname(self) -> bool:
-@@ -307,12 +430,17 @@
+@@ -307,12 +436,17 @@
  
      @check_hostname.setter
      def check_hostname(self, value: bool) -> None:
@@ -7980,7 +8009,7 @@ diff --git a/src/rtls/_context.py b/src/rtls/_context.py
  
      @property  # type: ignore[override]
      def options(self) -> Options:
-@@ -320,73 +448,165 @@
+@@ -320,73 +454,166 @@
  
      @options.setter
      def options(self, value: int) -> None:
@@ -8109,6 +8138,7 @@ diff --git a/src/rtls/_context.py b/src/rtls/_context.py
 +            staged.set_cipher_server_preference(
 +                bool(options & OP_CIPHER_SERVER_PREFERENCE)
 +            )
++            staged.set_session_tickets(not options & OP_NO_TICKET)
 +            self._builder = staged
 +            self._minimum_version = minimum
 +            self._maximum_version = maximum
@@ -8190,7 +8220,7 @@ diff --git a/src/rtls/_context.py b/src/rtls/_context.py
  
      @property  # type: ignore[override]
      def verify_flags(self) -> int:
-@@ -394,8 +614,9 @@
+@@ -394,8 +621,9 @@
  
      @verify_flags.setter
      def verify_flags(self, value: int) -> None:
@@ -8202,7 +8232,7 @@ diff --git a/src/rtls/_context.py b/src/rtls/_context.py
  
      @property
      def security_level(self) -> int:  # type: ignore[override]
-@@ -408,49 +629,68 @@
+@@ -408,49 +636,68 @@
  
      @sni_callback.setter
      def sni_callback(self, callback: Callable | None) -> None:
@@ -8302,7 +8332,7 @@ diff --git a/src/rtls/_context.py b/src/rtls/_context.py
  
      def set_npn_protocols(self, protocols: list[str]) -> None:  # type: ignore[override]
          """No-op — NPN is not supported by rustls."""
-@@ -465,14 +705,11 @@
+@@ -465,14 +712,11 @@
                      f"expected bytes-like object, got {type(ech_config_list).__name__}"
                  )
  
@@ -8317,7 +8347,7 @@ diff --git a/src/rtls/_context.py b/src/rtls/_context.py
              clone._verify_mode = self._verify_mode
              clone._check_hostname = self._check_hostname
              clone._options = self._options
-@@ -481,18 +718,16 @@
+@@ -481,18 +725,16 @@
              clone._alpn_protocols = list(self._alpn_protocols)
              clone._ciphers_string = self._ciphers_string
              clone._sni_callback = self._sni_callback
@@ -8338,7 +8368,7 @@ diff --git a/src/rtls/_context.py b/src/rtls/_context.py
              from ._constants import TLSVersion
  
              clone._minimum_version = TLSVersion.TLSv1_3
-@@ -505,72 +740,10 @@
+@@ -505,72 +747,10 @@
              """Return True if ECH configs have been set."""
              return self._builder.has_ech()
  
@@ -8472,7 +8502,7 @@ diff --git a/src/rtls/_native.py b/src/rtls/_native.py
 new file mode 100644
 --- /dev/null
 +++ b/src/rtls/_native.py
-@@ -0,0 +1,357 @@
+@@ -0,0 +1,365 @@
 +from __future__ import annotations
 +
 +import ctypes
@@ -8480,6 +8510,8 @@ new file mode 100644
 +import struct
 +import weakref
 +from pathlib import Path
++
++from ._exceptions import SSLZeroReturnError
 +
 +
 +class _Reply(ctypes.Structure):
@@ -8724,7 +8756,13 @@ new file mode 100644
 +            previous_plaintext = len(plaintext)
 +            offset += self.read_tls(ciphertext[offset:])
 +            self.process_new_packets()
-+            plaintext += self.read_plaintext(max_plaintext - len(plaintext))
++            try:
++                plaintext += self.read_plaintext(max_plaintext - len(plaintext))
++            except SSLZeroReturnError:
++                # The data before a close_notify comes first.
++                if not plaintext:
++                    raise
++                break
 +            if len(plaintext) >= max_plaintext:
 +                break
 +            if offset == previous_offset and len(plaintext) == previous_plaintext:
@@ -8772,7 +8810,7 @@ new file mode 100644
 +    "cert_chain_key_is_encrypted", "set_server_sigalgs", "set_verify_mode", "set_check_hostname", "set_sni_enabled",
 +    "set_ech_configs", "has_ech", "root_cert_count", "root_ca_count", "crl_count",
 +    "get_root_certs_der", "get_ca_certs_der", "set_verify_flags", "session_stats",
-+    "set_cipher_server_preference", "set_hostname_checks_common_name", "validate_server_hello",
++    "set_cipher_server_preference", "set_session_tickets", "set_hostname_checks_common_name", "validate_server_hello",
 +):
 +    setattr(RustlsConfigBuilder, _name, _method(_name))
 +for _name in ("feed", "server_name", "cipher_suites", "take_alert", "set_message_callback_enabled", "take_message_events", "reject"):
@@ -8851,7 +8889,16 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
      SSL_ERROR_WANT_READ,
  )
  from ._exceptions import (
-@@ -40,7 +45,77 @@
+@@ -19,6 +24,8 @@
+ if TYPE_CHECKING:
+     from ._context import TLSContext
+ 
++
++_WRITE_SIZE = 65536
+ 
+ # Map protocol version u16 → TLSVersion string for cipher() tuple
+ _VERSION_MAP = {
+@@ -40,7 +47,77 @@
  }
  
  
@@ -8930,7 +8977,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
      """Sans-I/O TLS object — equivalent of ``ssl.SSLObject``.
  
      Created by ``TLSContext.wrap_bio(incoming, outgoing, ...)``.
-@@ -57,33 +132,55 @@
+@@ -57,33 +134,55 @@
          outgoing: MemoryBIO,
          server_side: bool = False,
          server_hostname: str | None = None,
@@ -8993,7 +9040,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
          # After building client connection, the state machine immediately
          # has a ClientHello to send — flush it to the outgoing BIO
-@@ -99,6 +196,19 @@
+@@ -99,6 +198,19 @@
                  self._outgoing.write(data)
              else:
                  break
@@ -9013,7 +9060,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
      def _pump_incoming(self) -> None:
          """Move ciphertext from the incoming BIO into the Rust state machine.
-@@ -129,6 +239,67 @@
+@@ -129,6 +241,67 @@
                      break
                  offset += consumed
  
@@ -9081,7 +9128,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
      def do_handshake(self) -> None:
          """Perform the TLS handshake.
  
-@@ -137,8 +308,14 @@
+@@ -137,8 +310,14 @@
          """
          if self._handshake_done:
              return
@@ -9098,7 +9145,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
          self._pump_incoming()
  
          # Process the TLS records
-@@ -146,22 +323,24 @@
+@@ -146,22 +325,24 @@
              self._conn.process_new_packets()
          except SSLError:
              # Flush any alert that rustls wants to send
@@ -9125,7 +9172,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
          """Read decrypted data from the TLS connection.
  
          Returns bytes, or if *buffer* is given, reads into it and returns count.
-@@ -171,12 +350,30 @@
+@@ -171,12 +352,30 @@
          read_tls → process_new_packets → read_plaintext in a single
          Python→Rust call, handling buffer-full looping internally.
          """
@@ -9162,7 +9209,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
          # Read all available ciphertext from the BIO
          ciphertext = self._incoming.read()
-@@ -186,22 +383,20 @@
+@@ -186,22 +385,20 @@
              try:
                  plaintext, unconsumed = self._conn.decrypt_incoming(ciphertext, max_len)
              except SSLZeroReturnError:
@@ -9189,7 +9236,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
          # No ciphertext available (or it produced no plaintext).
          # Try draining any plaintext already buffered in rustls from
-@@ -210,29 +405,51 @@
+@@ -210,29 +407,51 @@
              data = self._conn.read_plaintext(max_len)
          except SSLZeroReturnError:
              self._peer_closed = True
@@ -9249,7 +9296,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
          # Absorb any ciphertext left in the incoming BIO
          if self._incoming.pending:
-@@ -247,13 +464,17 @@
+@@ -247,13 +466,17 @@
              try:
                  plaintext, unconsumed = self._conn.decrypt_incoming(ciphertext, max_len)
              except SSLZeroReturnError:
@@ -9267,7 +9314,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
              return plaintext
  
          # drain already decrypted.
-@@ -263,6 +484,8 @@
+@@ -263,6 +486,8 @@
              self._peer_closed = True
              raise
          self._maybe_buffered = bool(plaintext)
@@ -9276,7 +9323,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
          return plaintext
  
      def write(self, data: bytes | bytearray | memoryview) -> int:
-@@ -271,17 +494,18 @@
+@@ -271,17 +496,18 @@
          Returns number of bytes written. The encrypted ciphertext is
          placed in the outgoing BIO for the transport to send.
          """
@@ -9297,7 +9344,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
          # Flush the resulting ciphertext to the outgoing BIO
          self._flush_outgoing()
-@@ -289,14 +513,49 @@
+@@ -289,14 +515,49 @@
          return n
  
      def unwrap(self) -> None:
@@ -9352,7 +9399,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
      def getpeercert(self, binary_form: bool = False) -> dict | bytes | None:
          """Return the peer's certificate.
-@@ -309,26 +568,25 @@
+@@ -309,26 +570,25 @@
          is False, returns {} (empty dict) after handshake — the cert is
          not validated so its contents are not exposed.
          """
@@ -9390,7 +9437,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
      def cipher(self) -> tuple[str, str, int] | None:
          """Return a 3-tuple (cipher_name, tls_version, secret_bits) or None."""
-@@ -349,15 +607,23 @@
+@@ -349,15 +609,23 @@
          return (openssl_name, version_str, bits)
  
      def shared_ciphers(self) -> list[tuple[str, str, int]] | None:
@@ -9423,7 +9470,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
      def version(self) -> str | None:
          """Return the negotiated TLS version string, e.g. 'TLSv1.3'."""
-@@ -366,6 +632,22 @@
+@@ -366,6 +634,22 @@
              return None
          return _VERSION_MAP.get(v, None)
  
@@ -9446,7 +9493,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
      def selected_alpn_protocol(self) -> str | None:
          """Return the selected ALPN protocol as a string, or None."""
          proto = self._conn.alpn_protocol()
-@@ -386,8 +668,11 @@
+@@ -386,8 +670,11 @@
          return self._conn.pending()
  
      def get_channel_binding(self, cb_type: str = "tls-unique") -> bytes | None:
@@ -9460,7 +9507,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
      def getpeername(self) -> tuple | None:
          """SSLObject doesn't have a socket, so no peername."""
-@@ -400,6 +685,16 @@
+@@ -400,6 +687,16 @@
  
      @context.setter
      def context(self, ctx: TLSContext) -> None:
@@ -9477,7 +9524,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
          self._context = ctx
  
      @property
-@@ -411,50 +706,65 @@
+@@ -411,50 +708,65 @@
          return self._server_hostname
  
      @property
@@ -9578,7 +9625,7 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
  
      if _HAS_ECH:
  
-@@ -476,3 +786,129 @@
+@@ -476,3 +788,134 @@
              except AttributeError:
                  # Server connections don't have ech_status
                  return "not_offered"
@@ -9668,7 +9715,12 @@ diff --git a/src/rtls/_object.py b/src/rtls/_object.py
 +        return self._connection.version()
 +
 +    def write(self, data: bytes | bytearray | memoryview) -> int:
-+        return self._connection.write(data)
++        view = memoryview(data).cast("B")
++        written = self._connection.write(view[:_WRITE_SIZE])
++        # A memory BIO never blocks, so callers may expect all of it taken.
++        while written < len(view):
++            written += self._connection.write(view[written : written + _WRITE_SIZE])
++        return written
 +
 +    @property
 +    def context(self) -> TLSContext:
@@ -10174,7 +10226,8 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
 +            self._discard_connection_attempt(session, retryable=False)
          return rc
  
-     def do_handshake(self) -> None:  # type: ignore[override]
+-    def do_handshake(self) -> None:  # type: ignore[override]
++    def do_handshake(self, block: bool = False) -> None:  # type: ignore[override]
          """Perform the TLS handshake, blocking until complete."""
 +        if not self._connected and not self._connection_attempted:
 +            self.getpeername()
@@ -10183,8 +10236,14 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          if self._sslobj_internal is None:
              self._create_sslobj()
  
-@@ -160,11 +382,12 @@
-         self._do_handshake_loop(timeout)
+@@ -160,11 +382,17 @@
+-        self._do_handshake_loop(timeout)
++        try:
++            if timeout == 0.0 and block:
++                self.settimeout(None)
++            self._do_handshake_loop(self.gettimeout())
++        finally:
++            self.settimeout(timeout)
  
      def _do_handshake_loop(self, timeout: float | None) -> None:
 -        """Inner handshake loop - drives TLSObject.do_handshake()."""
@@ -10198,7 +10257,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
              except SSLWantReadError:
                  # Flush any outgoing data (handshake messages)
                  self._flush_outgoing()
-@@ -172,29 +395,75 @@
+@@ -172,29 +400,77 @@
                  self._pull_incoming(timeout)
              except SSLWantWriteError:
                  self._flush_outgoing()
@@ -10241,26 +10300,34 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
 +        if not obj._handshake_done:
 +            self.do_handshake()
 +
++        view = memoryview(data).cast("B")
          self._flush_outgoing()
-+        n = obj.write(data)
++        sent = obj.write(view[:_SOCKET_WRITE_BUFFER_SIZE])
 +        try:
 +            self._flush_outgoing()
 +        except SSLWantWriteError:
-+            if n == 0:
++            if sent == 0:
 +                raise
-         return n
+-        return n
++        while sent < len(view) and self.gettimeout() != 0:
++            sent += obj.write(view[sent : sent + _SOCKET_WRITE_BUFFER_SIZE])
++            self._flush_outgoing()
++        return sent
  
      def sendall(self, data: bytes, flags: int = 0) -> None:  # type: ignore[override]
          """Send all data, blocking until complete."""
 +        if self._uses_plain_transport():
 +            socket.socket.sendall(self, data, flags)
 +            return
-         view = memoryview(data)
-         total = len(view)
+-        view = memoryview(data)
+-        total = len(view)
++        view = memoryview(data).cast("B")
          sent = 0
-         while sent < total:
-             n = self.send(bytes(view[sent:]))
-             sent += n
+-        while sent < total:
+-            n = self.send(bytes(view[sent:]))
+-            sent += n
++        while sent < len(view):
++            sent += self.send(view[sent:])
 +        self._flush_outgoing()
  
      def recv(self, buflen: int = _DEFAULT_BUFFER_SIZE, flags: int = 0) -> bytes:
@@ -10277,7 +10344,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          if buflen == 0:
              return b""
          obj = self._sslobj_internal
-@@ -202,6 +471,8 @@
+@@ -202,6 +478,8 @@
              raise SSLError("SSL handshake not done")
          if obj._shutdown:
              return b""
@@ -10286,7 +10353,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
  
          while True:
              # 1. Drain plaintext rustls already holds, without touching the
-@@ -219,25 +490,45 @@
+@@ -219,25 +497,45 @@
  
              # 3. Read more ciphertext directly from the network.
              try:
@@ -10339,7 +10406,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
  
              # 4. Feed + decrypt. If only handshake/control records arrived
              #    this yields no plaintext — loop and read more.
-@@ -248,61 +539,132 @@
+@@ -248,61 +546,132 @@
              if data:
                  return data
  
@@ -10493,7 +10560,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
                  )
              raise
  
-@@ -311,11 +673,42 @@
+@@ -311,11 +680,42 @@
  
          self._incoming.write(data)
  
@@ -10536,7 +10603,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
  
      def cipher(self) -> tuple[str, str, int] | None:
          """Return cipher info tuple."""
-@@ -334,6 +727,21 @@
+@@ -334,6 +734,21 @@
              return None
          return self._sslobj_internal.version()
  
@@ -10558,7 +10625,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
      def selected_alpn_protocol(self) -> str | None:
          if self._sslobj_internal is None:
              return None
-@@ -351,28 +759,37 @@
+@@ -351,28 +766,37 @@
          return self._sslobj_internal.pending()
  
      def get_channel_binding(self, cb_type: str = "tls-unique") -> bytes | None:
@@ -10615,7 +10682,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          socket.socket.shutdown(self, how)
  
      def close(self) -> None:
-@@ -401,6 +818,7 @@
+@@ -401,6 +825,7 @@
              except Exception:  # Defensive:
                  pass
              self._sslobj_internal = None
@@ -10623,7 +10690,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          socket.socket._real_close(self)  # type: ignore[attr-defined]
  
      @property  # type: ignore[override]
-@@ -409,6 +827,8 @@
+@@ -409,6 +834,8 @@
  
      @context.setter
      def context(self, ctx: TLSContext) -> None:
@@ -10632,7 +10699,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          self._rtls_context = ctx
  
      @property
-@@ -419,57 +839,114 @@
+@@ -419,57 +846,114 @@
      def server_hostname(self) -> str | None:  # type: ignore[override]
          return self._server_hostname
  
@@ -10771,7 +10838,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
  
      def __enter__(self) -> TLSSocket:
          return self
-@@ -501,17 +978,38 @@
+@@ -501,17 +985,38 @@
          server_hostname: str | None = None,
          do_handshake_on_connect: bool = True,
          suppress_ragged_eofs: bool = True,
@@ -10812,7 +10879,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
  
          try:
              sock.getpeername()
-@@ -530,13 +1028,16 @@
+@@ -530,13 +1035,16 @@
                      raise
  
      def _create_sslobj(self) -> None:
@@ -10830,7 +10897,23 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
  
      def connect(self, addr: Any) -> None:
          if self._server_side:
-@@ -575,6 +1076,12 @@
+@@ -562,7 +1070,14 @@
+                 self.do_handshake()
+         return result
+ 
+-    def do_handshake(self) -> None:
++    def do_handshake(self, block: bool = False) -> None:
++        if block and self._transport.gettimeout() == 0:
++            self._transport.settimeout(None)
++            try:
++                self.do_handshake()
++            finally:
++                self._transport.settimeout(0)
++            return
+         if self._sslobj_internal is None:
+             self._create_sslobj()
+         while True:
+@@ -575,6 +1090,12 @@
                  self._pull_incoming()
              except SSLWantWriteError:
                  self._flush_outgoing()
@@ -10843,7 +10926,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
  
      def send(self, data: bytes, flags: int = 0) -> int:
          if flags:
-@@ -595,6 +1102,8 @@
+@@ -595,6 +1116,8 @@
      def recv(self, buflen: int = _DEFAULT_BUFFER_SIZE, flags: int = 0) -> bytes:
          if flags:
              raise ValueError("non-zero flags not allowed on TLS sockets")
@@ -10852,7 +10935,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          if buflen == 0:
              return b""
          obj = self._sslobj_internal
-@@ -615,6 +1124,18 @@
+@@ -615,6 +1138,18 @@
              self._flush_outgoing()
              chunk = self._transport.recv(_SOCKET_READ_BUFFER_SIZE)
              if not chunk:
@@ -10871,7 +10954,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
                  if self._suppress_ragged_eofs:
                      return b""
                  raise SSLEOFError("EOF occurred in violation of protocol")
-@@ -625,15 +1146,32 @@
+@@ -625,15 +1160,32 @@
              if data:
                  return data
  
@@ -10908,7 +10991,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
  
      def write(self, data: bytes) -> int:
          return self.send(data)
-@@ -644,9 +1182,11 @@
+@@ -644,9 +1196,11 @@
              self._transport.sendall(data)
  
      def _pull_incoming(self) -> None:
@@ -10923,7 +11006,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          self._incoming.write(data)
  
      def getpeercert(self, binary_form: bool = False) -> dict | bytes | None:
-@@ -660,6 +1200,15 @@
+@@ -660,6 +1214,15 @@
      def version(self) -> str | None:
          return self._sslobj_internal.version() if self._sslobj_internal else None
  
@@ -10939,7 +11022,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
      def selected_alpn_protocol(self) -> str | None:
          if self._sslobj_internal is None:
              return None
-@@ -668,17 +1217,33 @@
+@@ -668,17 +1231,33 @@
      def pending(self) -> int:
          return self._sslobj_internal.pending() if self._sslobj_internal else 0
  
@@ -10978,7 +11061,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          self._transport.shutdown(how)
  
      def close(self) -> None:
-@@ -694,14 +1259,14 @@
+@@ -694,14 +1273,14 @@
              self._sslobj_internal = None
          self._transport.close()
  
@@ -10999,7 +11082,7 @@ diff --git a/src/rtls/_socket.py b/src/rtls/_socket.py
          return self._sslobj_internal.get_unverified_chain()
  
      @property
-@@ -717,11 +1282,35 @@
+@@ -717,11 +1296,35 @@
          return self._server_hostname
  
      @property

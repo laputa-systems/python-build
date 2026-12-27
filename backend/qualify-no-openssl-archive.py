@@ -1348,6 +1348,25 @@ def run_archive_contracts(
         and cleanup_payload.get("tests_run") == 6
         and cleanup_payload.get("skipped") == 0
     )
+    transfer_process = run_logged_process(
+        "ssl-transfer-contract",
+        [
+            python, "-I", "-B",
+            REPO / "backend" / "ssl_transfer_contract.py",
+            certdata,
+        ],
+        extracted,
+        contracts,
+        logs,
+        timeout_seconds=120,
+    )
+    transfer_output = Path(transfer_process["stderr_log"]).read_text()
+    transfer_runs = re.findall(r"^Ran ([0-9]+) tests in ", transfer_output, re.MULTILINE)
+    transfer_ok = (
+        transfer_process.get("returncode") == 0
+        and transfer_runs == ["10"]
+        and re.search(r"^OK$", transfer_output, re.MULTILINE) is not None
+    )
     symbol_audit = audit_openssl_symbols(extracted, target)
     from buildsys.notices import verify_notices
 
@@ -1362,6 +1381,9 @@ def run_archive_contracts(
         ),
         "handshake_error_cleanup": check_result(
             cleanup_ok, process=cleanup_process, summary=cleanup_payload,
+        ),
+        "ssl_transfer_contract": check_result(
+            transfer_ok, process=transfer_process, tests_run=transfer_runs,
         ),
         "certificate_contract": check_result(
             certificate_ok,
@@ -1937,6 +1959,7 @@ def build_experimental_manifest(
         REPO / "backend" / "certificate_contract.py",
         REPO / "backend" / "modern_tls_contract.py",
         REPO / "backend" / "test_ssl_handshake_error_cleanup.py",
+        REPO / "backend" / "ssl_transfer_contract.py",
         REPO / "backend" / "trust_policy_contract.py",
         REPO / "backend" / "qualify-no-openssl-archive.py",
         REPO / "backend" / "qualify-no-openssl-regressions.py",
