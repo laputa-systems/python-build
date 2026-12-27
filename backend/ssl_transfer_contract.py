@@ -2,6 +2,7 @@ import contextlib
 import http.client
 import socket
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -9,6 +10,8 @@ import unittest
 from pathlib import Path
 
 CERTDATA = Path(sys.argv.pop(1)).resolve() if __name__ == "__main__" else None
+# An `openssl` command that can send a TLS 1.3 key update.
+OPENSSL = sys.argv.pop(1) if __name__ == "__main__" and sys.argv[1:] else None
 VERSIONS = (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3)
 
 
@@ -194,6 +197,114 @@ class SSLTransferContract(unittest.TestCase):
                     client.settimeout(timeout)
                     client.unwrap().sendall(b"plain")
                     self.assertEqual(server.unwrap().recv(5), b"plain")
+
+    def test_bytes_after_a_close_stay_in_the_bio(self):
+        for version in VERSIONS:
+            for data in (b"", b"last"):
+                with self.subTest(version=version, data=data):
+                    pair = Pair(version)
+                    write_all(pair.server, data)
+                    with self.assertRaises(ssl.SSLWantReadError):
+                        pair.server.unwrap()
+                    pair.move()
+                    pair.to_client.write(b"plain")
+                    self.assertEqual(read_available(pair.client, 100), (data, True))
+                    pair.client.unwrap()
+                    self.assertEqual(pair.to_client.read(), b"plain")
+
+    def test_data_before_an_alert_comes_first(self):
+        for version in VERSIONS:
+            for data in (b"", b"last words", b"l" * 20000):
+                with self.subTest(version=version, length=len(data)):
+                    pair = Pair(version)
+                    write_all(pair.server, data)
+                    pair.client.write(b"damaged")
+                    record = bytearray(pair.from_client.read())
+                    record[-1] ^= 1
+                    pair.to_server.write(record)
+                    with self.assertRaises(ssl.SSLError):
+                        pair.server.read()
+                    pair.move()
+                    received = bytearray()
+                    with self.assertRaises(ssl.SSLError) as caught:
+                        while True:
+                            received += pair.client.read(65536)
+                    self.assertEqual(received, data)
+                    self.assertIn("ALERT_BAD_RECORD_MAC", caught.exception.reason)
+
+    def test_partial_read_leaves_the_rest_pending(self):
+        for version in VERSIONS:
+            with self.subTest(version=version):
+                pair = Pair(version)
+                pair.server.write(bytes(range(100)))
+                pair.move()
+                self.assertEqual(pair.client.read(10), bytes(range(10)))
+                self.assertEqual(pair.client.pending(), 90)
+                self.assertEqual(pair.client.read(200), bytes(range(10, 100)))
+                self.assertEqual(pair.client.pending(), 0)
+
+    def test_message_callback_sees_tickets_before_the_data(self):
+        for callback_set in ("before the handshake", "after the handshake"):
+            with self.subTest(callback_set=callback_set):
+                shared = contexts(ssl.TLSVersion.TLSv1_3)
+                messages = []
+
+                def callback(connection, direction, version, content, message, data, log=messages):
+                    if content == 22:
+                        log.append((direction, int(message)))
+
+                if callback_set == "before the handshake":
+                    shared[1]._msg_callback = callback
+                pair = Pair(contexts_=shared)
+                shared[1]._msg_callback = callback
+                messages.clear()
+                pair.server.write(b"data")
+                pair.move()
+                self.assertEqual(pair.client.read(1), b"d")
+                # A connection keeps the callback that its context had at first.
+                tickets = 2 if callback_set == "before the handshake" else 0
+                self.assertEqual(messages, [("read", 4)] * tickets)
+                self.assertEqual(pair.client.read(), b"ata")
+                self.assertIsNotNone(pair.client.session)
+
+    @unittest.skipIf(OPENSSL is None, "needs the path of an openssl command")
+    def test_key_updates_between_data_in_one_arrival(self):
+        server_context, _ = contexts(ssl.TLSVersion.TLSv1_3)
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+        address = f"127.0.0.1:{listener.getsockname()[1]}"
+        client = subprocess.Popen(
+            [OPENSSL, "s_client", "-connect", address, "-tls1_3"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        self.addCleanup(client.communicate)
+        self.addCleanup(client.kill)
+        connection, _ = listener.accept()
+        self.addCleanup(connection.close)
+        connection.settimeout(30)
+        incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+        server = server_context.wrap_bio(incoming, outgoing, server_side=True)
+        while True:
+            try:
+                server.do_handshake()
+                break
+            except ssl.SSLWantReadError:
+                connection.sendall(outgoing.read())
+                incoming.write(connection.recv(65536))
+        connection.sendall(outgoing.read())
+        # K asks for a key update in both directions, k sends one.
+        for line in (b"first\n", b"K\n", b"second\n", b"k\n", b"third\n"):
+            client.stdin.write(line)
+            client.stdin.flush()
+            time.sleep(0.3)
+        incoming.write(connection.recv(65536))
+        self.assertEqual(read_available(server, 4), (b"first\nsecond\nthird\n", False))
+        server.write(b"under the new key\n")
+        connection.sendall(outgoing.read())
+        while line := client.stdout.readline():
+            if b"under the new key" in line:
+                break
+        self.assertTrue(line)
 
     def test_bio_write_takes_all_data(self):
         data = b"w" * 300000

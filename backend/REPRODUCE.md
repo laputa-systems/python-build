@@ -253,12 +253,12 @@ requests, and urllib3 use on every connection:
 
 ```sh
 <candidate-prefix>/bin/python3.15 -I -B \
-    backend/ssl_transfer_contract.py <cpython-test-certdata>
+    backend/ssl_transfer_contract.py <cpython-test-certdata> <openssl-command>
 ```
 
 The contract covers large and small reads and writes over memory BIOs and
-sockets, data that arrives with the handshake or just before a close or an
-abrupt end, `unwrap()` with unread data, `do_handshake(block)`, and `OP_NO_TICKET` with session resumption.
+sockets, data that arrives with the handshake or just before a close, an
+alert, a key update, or an abrupt end, `unwrap()` with unread data, `do_handshake(block)`, and `OP_NO_TICKET` with session resumption.
 
 After the full regression suite finishes, package and validate a private copy.
 Pass the reference interpreter and the same CPython certificate directory.
