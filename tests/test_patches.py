@@ -1,6 +1,7 @@
 """Patch discipline: provenance, applicability, and effect."""
 from __future__ import annotations
 
+import re
 import shutil
 import tempfile
 import unittest
@@ -22,6 +23,31 @@ class PatchProvenanceTests(unittest.TestCase):
             text = note.read_text()
             for required in ("Upstream source", "Explanation", "Scope", "Applicability check", "Regression test"):
                 self.assertIn(required, text, f"{note.name} missing '{required}' section")
+
+
+class PatchShapeTests(unittest.TestCase):
+    def test_every_hunk_is_complete(self) -> None:
+        # `patch` refuses a last line without its newline, and a tool that
+        # strips blank lines at the end of files removes context.
+        header = re.compile(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+        for patch in sorted(REPO.glob("patches/*/*.patch")) + sorted(
+            REPO.glob("backend/cpython-linux-patches/*.patch")
+        ):
+            text = patch.read_text()
+            with self.subTest(patch=patch.name):
+                self.assertTrue(text.endswith("\n"), "no newline at the end")
+            lines = text.splitlines()
+            for number, line in enumerate(lines):
+                if not (match := header.match(line)):
+                    continue
+                with self.subTest(patch=patch.name, hunk=line):
+                    old, new = (int(count or 1) for count in match.groups())
+                    for body in lines[number + 1 :]:
+                        if old == new == 0:
+                            break
+                        old -= body[:1] in {" ", "-"}
+                        new -= body[:1] in {" ", "+"}
+                    self.assertEqual((old, new), (0, 0))
 
 
 class ApplyPatchTests(unittest.TestCase):
