@@ -31,7 +31,7 @@ from .package import copy_product_tree
 from .product import PRODUCT
 from .product_process import product_environment, run_product_process
 from .relocate import stale_sysconfig_values
-from .scope import probe_in_process, verify_exclusions
+from .scope import excluded_module_names, probe_in_process, verify_exclusions
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -48,6 +48,10 @@ REQUIRED_MODULES = (
 
 # Absent by scope decision, not by accident. `_gdbm` is absent because the
 # dbm backend is the platform's ndbm and no gdbm is built.
+# Names in `sys.stdlib_module_names` that belong to Windows only.
+WINDOWS_MODULES = (
+    "_overlapped", "_winapi", "_wmi", "msvcrt", "nt", "winreg", "winsound",
+)
 EXCLUDED_MODULES = (
     # packaging, by the 2026-09-18 scope decision
     "pip", "ensurepip", "venv",
@@ -421,7 +425,7 @@ def version_and_abi(python: Path, target, *, cwd: Path | None = None) -> dict:
     return info
 
 
-def module_inventory(python: Path, *, cwd: Path | None = None) -> dict:
+def module_inventory(python: Path, target, *, cwd: Path | None = None) -> dict:
     """What imports, what does not, and what must not."""
     code = f"""
         import importlib, importlib.util, json, os, sys
@@ -446,17 +450,26 @@ def module_inventory(python: Path, *, cwd: Path | None = None) -> dict:
                 missing.append(f"{{name}}: {{type(error).__name__}}: {{error}}")
         leaked = [n for n in excluded
                   if importlib.util.find_spec(n) is not None]
+        absent = [n for n in sorted(sys.stdlib_module_names)
+                  if importlib.util.find_spec(n) is None]
         print(json.dumps({{"missing_required": missing, "excluded_present": leaked,
-                          "outside_install": outside_install}}))
+                          "outside_install": outside_install,
+                          "absent_stdlib": absent}}))
     """
     result = _python_code(python, code, cwd=cwd)
     if result.returncode != 0:
         raise ValidationError(f"module probe failed: {result.stderr.strip()}")
     data = json.loads(result.stdout.strip().splitlines()[-1])
+    # CPython's build leaves out a module it cannot build and carries on.
+    allowed_absent = {*EXCLUDED_MODULES, *excluded_module_names(), *WINDOWS_MODULES}
+    if not target.is_macos:
+        allowed_absent.add("_scproxy")
+    data["missing_stdlib"] = sorted(set(data.pop("absent_stdlib")) - allowed_absent)
     data["required_count"] = len(REQUIRED_MODULES)
     data["excluded_count"] = len(EXCLUDED_MODULES)
     data["ok"] = not (
-        data["missing_required"] or data["excluded_present"] or data["outside_install"]
+        data["missing_required"] or data["missing_stdlib"]
+        or data["excluded_present"] or data["outside_install"]
     )
     return data
 
@@ -1177,7 +1190,7 @@ def run_validation(install: Path, workdir: Path, target) -> dict:
         record("macho", macho_checks, install, target)
     record("version_and_abi", lambda: version_and_abi(python, target, cwd=workdir))
     record("mimalloc", mimalloc_allocator_checks, python, install, workdir, target)
-    record("module_inventory", lambda: module_inventory(python, cwd=workdir))
+    record("module_inventory", lambda: module_inventory(python, target, cwd=workdir))
     record("capabilities", lambda: capability_checks(python, cwd=workdir))
     record("multiprocessing", lambda: multiprocessing_checks(python, cwd=workdir))
     record("terminal", lambda: terminal_checks(python, install, cwd=workdir))

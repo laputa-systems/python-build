@@ -13,6 +13,7 @@ from buildsys.targets import TARGETS
 from buildsys.validate_product import (
     abi3_checks,
     macho_checks,
+    module_inventory,
     run_validation,
     version_and_abi,
 )
@@ -335,6 +336,28 @@ class ProductVersionValidationTests(unittest.TestCase):
         self.assertEqual(report["expected_version"], list(PRODUCT.version))
         self.assertFalse(report["version_ok"])
         self.assertFalse(report["ok"])
+
+    def test_stdlib_module_left_out_by_the_build_fails(self) -> None:
+        expected_absent = ["_gdbm", "_tkinter", "ensurepip", "msvcrt", "turtledemo", "venv"]
+        for triple, absent, missing in (
+            ("x86_64-unknown-linux-musl", [], []),
+            ("x86_64-unknown-linux-musl", ["_scproxy"], []),
+            ("x86_64-unknown-linux-musl", ["_csv", "unicodedata"], ["_csv", "unicodedata"]),
+            ("aarch64-apple-darwin", ["_scproxy"], ["_scproxy"]),
+        ):
+            probe = {
+                "missing_required": [], "excluded_present": [], "outside_install": [],
+                "absent_stdlib": [*absent, *expected_absent],
+            }
+            with self.subTest(triple=triple, absent=absent), patch(
+                "buildsys.validate_product.run_product_process",
+                return_value=subprocess.CompletedProcess([], 0, json.dumps(probe), ""),
+            ):
+                report = module_inventory(
+                    Path("/install/bin") / PRODUCT.interpreter_name, TARGETS[triple]
+                )
+                self.assertEqual(report["missing_stdlib"], missing)
+                self.assertEqual(report["ok"], not missing)
 
     def test_wrong_shared_libpython_name_fails(self) -> None:
         info = {
